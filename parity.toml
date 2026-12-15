@@ -3,19 +3,19 @@
 schema = 1
 
 [upstream]
-package = "webklex/php-imap"
+package = "webklex/laravel-imap"
 version = "6.2.0"
-commit = "6b8ef85d621bbbaf52741b00cca8e9237e2b2e05"     # the full commit SHA of that release
+commit = "57609df58c2f4ef625e4d90a47d8615cfb15f925"     # the full commit SHA of that release
 license = "MIT"
-url = "https://github.com/Webklex/php-imap"
+url = "https://github.com/Webklex/laravel-imap"
 
 [environment]
-# The normative PHP environment, pinned by digest. Fixtures generated elsewhere are not committed.
-image = "dunglas/frankenphp:1.13.1-php8.4-bookworm@sha256:433c1d21d37e256069cd65fbb475cc0d2f75240e49a20584712bbe155b033814"
-php = "8.4"
+# Temporary placeholder until fixtures are synced from bowerbird-si/laravel-rust-imap.
+image = "dunglas/frankenphp:1.13.1-php8.5-bookworm@sha256:0e36938ef0ec00d872c1cbadecf3fdcea15e445b9d86e0f2fc8ab07ed17686de"
+php = "8.5"
 
 [environment.packages]
-"webklex/php-imap" = "6.2.0"
+"webklex/laravel-imap" = "6.2.0"
 
 [regenerate]
 setup = "install-php-extensions @composer >/dev/null"
@@ -30,12 +30,29 @@ source = "self"
 level = "partial"
 verified = 2026-12-15
 
-# One row per upstream ability, all `planned` at first. Mark at least one row core = true.
-# A covered ability names specific tests or cases, for example:
-# tests = ["tests/limit.rs::multibyte_ellipsis", "conformance/cases/str.json#limit-multibyte"]
-# See the php-parity skill.
 [[ability]]
-id = "example"
-upstream = "Replace with the first ability of webklex/php-imap"
+id = "client.connect"
+upstream = "Client::connect()"
+status = "covered"
+core = true
+tests = ["client_test.go::TestClientEndToEndFoldersSearchMessagesFlagsAndMove"]
+
+[[ability]]
+id = "query.search"
+upstream = "WhereQuery::search()"
+status = "covered"
+core = true
+tests = ["message_test.go::TestWhereQueryBuilderFormatting"]
+
+[[ability]]
+id = "message.parse"
+upstream = "Message::fromString()"
+status = "covered"
+core = true
+tests = ["message_test.go::TestParseMessageDatesAndSpoofing"]
+
+[[ability]]
+id = "laravel.integration"
+upstream = "LaravelServiceProvider / Client facade / ImapIdleCommand"
 status = "planned"
 core = true

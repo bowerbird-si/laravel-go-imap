@@ -10,7 +10,7 @@ name = "laravel-go-imap"
 slug = "go-imap"
 language = "go"
 kind = "port"
-description = "Go port of webklex/php-imap: RFC 3501 IMAP4rev1 client with folders, search query builder, MIME attachments, IDLE, and Laravel integration. Community package, not affiliated with Laravel."
+description = "Go port of webklex/laravel-imap: RFC 3501 IMAP4rev1 client with folders, search query builder, MIME attachments, IDLE, and Laravel integration. Community package, not affiliated with Laravel."
 status = "pre-release"          # pre-release until the first release, then alpha | beta | stable
 laravel = true
 maintenance = "active"          # active | maintenance | unmaintained
@@ -23,14 +23,14 @@ listed = false                  # true once the package's listing on oss.bowerbi
 scorecard_badge = false         # true once an OpenSSF Scorecard report is published
 # twin = "goblade"       # optional, for Rust and Go packages with different names
 
-# [[readme.related]]
-# package = "oxblade-icons"
-# why = "Icon components for oxblade templates"
+[[readme.related]]
+package = "laravel-go-mail-mime"
+why = "MIME email parser used for header, body, and attachment decoding"
 
 [ci]
 services = []                   # postgres, redis, mysql: started by `kit ci` in CI
 run_examples = []               # examples to run, not just build
-# test_386_exclude = ["./pagination/..."]  # packages that can't build for 386
+# test_386_exclude = ["./laravelimap/..."]  # uncomment when laravelimap adapter is added
 
 [ci.env]
 # TEST_DATABASE_URL = "{postgres_url}"

@@ -29,8 +29,7 @@ import (
 
 // The quick start: the README shows this example, and CI runs it.
 func Example() {
-	raw := "From: Alice <alice@example.test>\r\n" +
-		"Subject: =?UTF-8?Q?Caf=C3=A9_Invoice?=\r\n" +
+	raw := "Subject: =?UTF-8?Q?Caf=C3=A9_Invoice?=\r\n" +
 		"Date: Mon, 15 Dec 2026 10:00:00 +0000\r\n" +
 		"Content-Type: text/plain; charset=UTF-8\r\n\r\n" +
 		"Hello from laravel-go-imap."
@@ -41,7 +40,7 @@ func Example() {
 	}
 	query, err := imap.NewQuery(nil, "INBOX").
 		Unseen().
-		From("alice@example.test").
+		From("example.test").
 		Since(time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)).
 		RawQuery()
 	if err != nil {
@@ -54,7 +53,7 @@ func Example() {
 	// Output:
 	// Café Invoice
 	// Hello from laravel-go-imap.
-	// UNSEEN FROM "alice@example.test" SINCE "01-Dec-2026"
+	// UNSEEN FROM "example.test" SINCE "01-Dec-2026"
 }
 ```
 
@@ -91,7 +90,7 @@ See the [guide](https://github.com/bowerbird-si/laravel-go-imap/blob/main/docs/i
 <!-- /kit:compatibility -->
 
 <!-- kit:counts -->
-24 tests · 0 PHP fixtures · 5 fuzz targets (counted by `kit readme`)
+25 tests · 0 PHP fixtures · 5 fuzz targets (counted by `kit readme`)
 <!-- /kit:counts -->
 
 <!-- kit:related -->

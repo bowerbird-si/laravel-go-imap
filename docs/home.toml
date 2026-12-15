@@ -1,0 +1,83 @@
+tagline = "Go port of webklex/laravel-imap: RFC 3501 IMAP4rev1 client with MIME attachments and IDLE."
+lead = "Connects over implicit TLS or STARTTLS, authenticates with LOGIN or XOAUTH2, lists folders with modified UTF-7, builds injection-safe search queries, parses MIME bodies and attachments via laravel-go-mail-mime, and watches mailboxes with bounded IDLE. Ships a framework-free core plus a Laravel for Go v0.3.0 adapter."
+install = "go get github.com/bowerbird-si/laravel-go-imap"
+
+[[feature]]
+title = "RFC 3501 IMAP4rev1 over TLS and STARTTLS"
+text = "Supports implicit TLS and STARTTLS with certificate verification enabled by default, plus LOGIN and AUTHENTICATE XOAUTH2."
+
+[[feature]]
+title = "Injection-safe search query builder"
+text = "Fluent WhereQuery builder encodes every string as a quoted string or synchronized literal and validates atoms, flags, headers, and sequence sets."
+
+[[feature]]
+title = "Folders and modified UTF-7"
+text = "Lists flat or hierarchical mailboxes, loads STATUS/EXAMINE metadata, creates, renames, subscribes, appends, and decodes RFC 3501 modified UTF-7 names."
+
+[[feature]]
+title = "Bounded MIME bodies and safe attachments"
+text = "Parses headers, dates, bodies, and attachments via laravel-go-mail-mime with CRC32C hashes, streaming part fetch, and os.OpenRoot path containment."
+
+[[feature]]
+title = "Bounded RFC 2177 IDLE"
+text = "Watches folders on a cloned connection with context cancellation, 29-minute timeout cap, clean DONE shutdown, and capability checks."
+
+[[feature]]
+title = "Laravel for Go v0.3.0 adapter"
+text = "Registers ClientManager via laravelimap.New(), maps IMAP_* env vars, dispatches all 10 Laravel events, stores attachments on storage disks, and ships imap:idle."
+
+[[example]]
+title = "Parse an email and build an IMAP query"
+text = "Use the framework-free core package to decode headers and MIME bodies or construct injection-safe search queries."
+lang = "go"
+code = '''
+msg, err := imap.ParseMessageString(rawEmail)
+if err != nil {
+	return err
+}
+query, err := imap.NewQuery(nil, "INBOX").
+	Unseen().
+	From("example.test").
+	Since(time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)).
+	RawQuery()
+fmt.Println(msg.Subject(), query)
+'''
+
+[[example]]
+title = "Fetch unseen messages and save attachments safely"
+text = "Connect over TLS, leave messages unread with BODY.PEEK, and save attachments with os.OpenRoot containment."
+lang = "go"
+code = '''
+client, err := imap.NewClient(cfg)
+if err != nil {
+	return err
+}
+if err := client.Connect(ctx); err != nil {
+	return err
+}
+defer client.Disconnect(ctx)
+
+inbox, _ := client.GetFolder(ctx, "INBOX")
+col, _ := inbox.Query().Unseen().LeaveUnread().Limit(20, 1).Get(ctx)
+for _, msg := range col.Items {
+	for _, att := range msg.Attachments {
+		_, _ = att.Save("/var/app/attachments")
+	}
+}
+'''
+
+[[example]]
+title = "Register in Laravel for Go and listen for new mail"
+text = "Wire laravelimap.New() into laravel.Options and react to MessageNewEvent from imap:idle."
+lang = "go"
+code = '''
+opts := laravel.Options{
+	Packages: []laravel.Package{laravelimap.New()},
+	Listeners: []laravel.Listener{
+		laravel.Listen(func(ctx context.Context, e laravelimap.MessageNewEvent) error {
+			slog.InfoContext(ctx, "new email", "subject", e.Message.Subject())
+			return nil
+		}),
+	},
+}
+'''

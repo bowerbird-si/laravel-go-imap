@@ -1,6 +1,80 @@
 # Migrating from PHP
 
-This page lists each webklex/php-imap call and its Go equivalent, for code moving from PHP.
+Map `webklex/laravel-imap` and `webklex/php-imap` 6.2.0 configuration, client, folder, query, message, attachment, and event calls to `laravel-go-imap`.
 
-| PHP | Go |
+## API mapping
+
+| PHP (`webklex/laravel-imap` / `php-imap`) | Go (`laravel-go-imap` / `laravelimap`) |
 | --- | --- |
+| `Client::account('default')` | `laravelimap.Account(ctx, "default")` or `mgr.Account("default")` |
+| `Client::make($config)` | `laravelimap.Make(ctx, acct)` or `mgr.Make(acct)` |
+| `$client->connect()` / `$client->disconnect()` | `client.Connect(ctx)` / `client.Disconnect(ctx)` |
+| `$client->getFolders($hierarchical)` | `client.GetFolders(ctx, hierarchical, "", false)` |
+| `$client->getFolder('INBOX')` | `client.GetFolder(ctx, "INBOX")` |
+| `$folder->query()->unseen()->from('example.test')->get()` | `folder.Query().Unseen().From("example.test").Get(ctx)` |
+| `$folder->query()->paginate(10, $page)` | `folder.Query().Paginate(ctx, 10, page)` |
+| `$folder->query()->chunked($fn, 25)` | `folder.Query().Chunked(ctx, 25, 1, fn)` |
+| `$folder->idle($callback, 300)` | `folder.Idle(ctx, callback, imap.WithIdleTimeout(5*time.Minute))` |
+| `Message::fromString($raw)` / `Message::fromFile($path)` | `imap.ParseMessageString(raw)` / `imap.ParseMessageFile(path)` |
+| `$msg->getTextBody()` / `$msg->getHTMLBody()` | `msg.TextBody()` / `msg.HTMLBody()` |
+| `$msg->mask()->getHTMLBodyWithEmbeddedBase64Images()` | `msg.HTMLBodyWithEmbeddedBase64Images()` |
+| `$msg->setFlag('Seen')` / `$msg->unsetFlag('Seen')` | `msg.SetFlag(ctx, `\Seen`)` / `msg.UnsetFlag(ctx, `\Seen`)` |
+| `$msg->copy($folder)` / `$msg->move($folder)` | `msg.Copy(ctx, folder, false)` / `msg.Move(ctx, folder, false)` |
+| `$att->save($dir, $filename)` | `att.Save(dir)` or `laravelimap.StoreAttachment(ctx, att, dir)` |
+| `Webklex\IMAP\Events\MessageNewEvent` | `laravelimap.MessageNewEvent` |
+| `php artisan imap:idle` | `./app imap:idle -account default -folder INBOX` |
+
+## Before and after
+
+In PHP:
+
+```php
+$client = Client::account('default');
+$client->connect();
+$folder = $client->getFolder('INBOX');
+$messages = $folder->query()->unseen()->since(now()->subDays(7))->leaveUnread()->get();
+foreach ($messages as $message) {
+    foreach ($message->getAttachments() as $attachment) {
+        $attachment->save(storage_path('app/mail'));
+    }
+}
+```
+
+In Go:
+
+```go
+client, err := laravelimap.Account(ctx, "default")
+if err != nil {
+	return err
+}
+if err := client.Connect(ctx); err != nil {
+	return err
+}
+defer client.Disconnect(ctx)
+
+folder, err := client.GetFolder(ctx, "INBOX")
+if err != nil {
+	return err
+}
+col, err := folder.Query().Unseen().Since(time.Now().AddDate(0, 0, -7)).LeaveUnread().Get(ctx)
+if err != nil {
+	return err
+}
+for _, msg := range col.Items {
+	for _, att := range msg.Attachments {
+		if _, err := laravelimap.StoreAttachment(ctx, att, "mail"); err != nil {
+			return err
+		}
+	}
+}
+```
+
+## Deliberate differences from PHP
+
+- **Explicit unsafe opt-outs for TLS and plaintext login:** Disabling TLS certificate verification requires `Security.UnsafeDisableTLSVerification = true` (or `IMAP_UNSAFE_DISABLE_TLS_VERIFICATION=true` in `laravelimap`). Plaintext `LOGIN` and `XOAUTH2` over an unencrypted connection are refused unless `Security.UnsafeAllowPlaintextLogin = true` (or `IMAP_UNSAFE_ALLOW_PLAINTEXT_LOGIN=true`) is explicitly set.
+- **No legacy PHP `ext-imap` protocol (`LegacyProtocol`):** Only RFC 3501 IMAP4rev1 (`imap`, `imap4`, `imap4rev1`) is supported. Non-IMAP protocols such as `pop3` or `nntp` return `ErrProtocolNotSupported`.
+- **Native `BODY.PEEK` for `LeaveUnread()`:** `LeaveUnread()` sends `BODY.PEEK[HEADER]` and `BODY.PEEK[TEXT]` on the wire so `\Seen` is never modified on the server, instead of fetching `RFC822.TEXT` and clearing `\Seen` afterward.
+- **Bounded IDLE with `context.Context`:** `Folder.Idle` accepts `context.Context`, clamps timeouts to `Limits.MaxIdleTimeout` (29 minutes), sends `DONE` cleanly on cancellation or timeout, and returns `ErrIdleTimeout`.
+- **Framework-free pagination (`MessagePage`):** `WhereQuery.Paginate` returns `*imap.MessagePage` rather than importing `go.laravel.com/pagination` in the core package.
+- **Typed methods instead of PHP magic `__call` / masks:** Criteria, header accessors, and `MessageMask`/`AttachmentMask` helpers are ordinary typed methods (`HTMLBodyWithEmbeddedBase64Images`, `ContentBase64`, `ImageSrc`).
+- **Safe attachment saving:** `Attachment.Save` sanitizes filenames and enforces directory containment with `os.OpenRoot`, rejecting path separators, traversal segments, and escaping symlinks.

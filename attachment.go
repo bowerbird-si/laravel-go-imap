@@ -98,7 +98,12 @@ func (a *Attachment) SafeFilename() string {
 
 // SanitizeFilename sanitizes an untrusted attachment filename into a safe single-segment basename.
 func SanitizeFilename(name string) string {
-	return mailmime.SanitizeFilename(name)
+	safe := mailmime.SanitizeFilename(name)
+	for strings.Contains(safe, "..") {
+		safe = strings.ReplaceAll(safe, "..", ".")
+	}
+	safe = strings.Trim(safe, ". ")
+	return safe
 }
 
 // Save writes the attachment content safely into dir using os.OpenRoot to enforce

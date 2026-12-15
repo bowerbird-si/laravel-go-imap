@@ -631,13 +631,29 @@ func (m *Message) FetchSize(ctx context.Context) (int64, error) {
 // FetchBody fetches and parses the message body if it was not fetched initially
 // (PHP equivalent: Message::parseBody()).
 func (m *Message) FetchBody(ctx context.Context) error {
+	return m.fetchBodyWithItem(ctx, bodyFetchItem(m.FetchOptions, m.clientAccountRFC()))
+}
+
+// Peek fetches and parses the message body using BODY.PEEK[TEXT] so the \Seen flag is never
+// mutated on the server (PHP equivalent: Message::peek()).
+func (m *Message) Peek(ctx context.Context) error {
+	return m.fetchBodyWithItem(ctx, "BODY.PEEK[TEXT]")
+}
+
+func (m *Message) clientAccountRFC() string {
+	if m == nil || m.client == nil {
+		return "RFC822"
+	}
+	return m.client.account.EffectiveRFC()
+}
+
+func (m *Message) fetchBodyWithItem(ctx context.Context, item string) error {
 	if m == nil || m.client == nil {
 		return fmt.Errorf("%w: message is not bound to a client", ErrMessageContentFetching)
 	}
 	if err := m.client.ensureFolderOpen(ctx, m.FolderPath); err != nil {
 		return fmt.Errorf("%w: %w", ErrMessageContentFetching, err)
 	}
-	item := bodyFetchItem(m.FetchOptions, m.client.account.EffectiveRFC())
 	idStr := strconv.FormatUint(uint64(m.SequenceID()), 10)
 	res, err := m.client.proto.Fetch(ctx, idStr, []string{item}, m.Sequence)
 	if err != nil || len(res) == 0 {

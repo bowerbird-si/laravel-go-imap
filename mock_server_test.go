@@ -13,6 +13,7 @@ import (
 	"io"
 	"math/big"
 	"net"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -49,6 +50,9 @@ type mockIMAPServer struct {
 	validUser    string
 	validPass    string
 	validToken   string
+	serverIDLine string
+	quotaLine    string
+	quotaRootLn  string
 	mu           sync.Mutex
 	folders      map[string]*mockFolder
 	commandsSeen []string
@@ -339,7 +343,13 @@ func (s *mockIMAPServer) serveConn(conn net.Conn) {
 		case "LIST", "LSUB":
 			_, pat := parseTwoQuoted(args)
 			s.mu.Lock()
-			for _, f := range s.folders {
+			names := make([]string, 0, len(s.folders))
+			for name := range s.folders {
+				names = append(names, name)
+			}
+			slices.Sort(names)
+			for _, name := range names {
+				f := s.folders[name]
 				if matchListPattern(f.name, pat) {
 					writeLine(fmt.Sprintf(`* %s (%s) "%s" "%s"`, upperCmd, strings.Join(f.attributes, " "), f.delimiter, f.name))
 				}
@@ -356,9 +366,22 @@ func (s *mockIMAPServer) serveConn(conn net.Conn) {
 				continue
 			}
 			selected = mb
+			recent := 0
+			firstUnseen := 0
+			for idx, m := range f.messages {
+				if containsFold(m.flags, `\Recent`) {
+					recent++
+				}
+				if firstUnseen == 0 && !containsFold(m.flags, `\Seen`) {
+					firstUnseen = idx + 1
+				}
+			}
 			writeLine(fmt.Sprintf("* %d EXISTS", len(f.messages)))
-			writeLine("* 0 RECENT")
+			writeLine(fmt.Sprintf("* %d RECENT", recent))
 			writeLine(`* FLAGS (\Seen \Answered \Flagged \Deleted \Draft)`)
+			if firstUnseen > 0 {
+				writeLine(fmt.Sprintf("* OK [UNSEEN %d] First unseen", firstUnseen))
+			}
 			writeLine(fmt.Sprintf("* OK [UIDVALIDITY %d] UIDs valid", f.uidVal))
 			writeLine(fmt.Sprintf("* OK [UIDNEXT %d] Predicted next UID", f.uidNext))
 			s.mu.Unlock()
@@ -378,18 +401,16 @@ func (s *mockIMAPServer) serveConn(conn net.Conn) {
 				continue
 			}
 			unseen := 0
+			recent := 0
 			for _, m := range f.messages {
-				seen := false
-				for _, fl := range m.flags {
-					if strings.EqualFold(fl, `\Seen`) {
-						seen = true
-					}
+				if containsFold(m.flags, `\Recent`) {
+					recent++
 				}
-				if !seen {
+				if !containsFold(m.flags, `\Seen`) {
 					unseen++
 				}
 			}
-			writeLine(fmt.Sprintf(`* STATUS "%s" (MESSAGES %d RECENT 0 UNSEEN %d UIDNEXT %d UIDVALIDITY %d)`, mb, len(f.messages), unseen, f.uidNext, f.uidVal))
+			writeLine(fmt.Sprintf(`* STATUS "%s" (MESSAGES %d RECENT %d UNSEEN %d UIDNEXT %d UIDVALIDITY %d)`, mb, len(f.messages), recent, unseen, f.uidNext, f.uidVal))
 			s.mu.Unlock()
 			writeLine(tag + " OK STATUS completed")
 		case "CREATE":
@@ -459,14 +480,36 @@ func (s *mockIMAPServer) serveConn(conn net.Conn) {
 			s.mu.Unlock()
 			writeLine(tag + " OK EXPUNGE completed")
 		case "ID":
-			writeLine(`* ID ("name" "MockIMAP" "version" "1.0")`)
+			s.mu.Lock()
+			idLine := s.serverIDLine
+			s.mu.Unlock()
+			if idLine == "" {
+				idLine = `* ID ("name" "MockIMAP" "version" "1.0")`
+			}
+			writeLine(idLine)
 			writeLine(tag + " OK ID completed")
 		case "GETQUOTA":
-			writeLine(`* QUOTA "#user/alice@example.test" (STORAGE 512 10240 MESSAGE 2 1000)`)
+			s.mu.Lock()
+			qLine := s.quotaLine
+			s.mu.Unlock()
+			if qLine == "" {
+				qLine = `* QUOTA "#user/alice@example.test" (STORAGE 512 10240 MESSAGE 2 1000)`
+			}
+			writeLine(qLine)
 			writeLine(tag + " OK GETQUOTA completed")
 		case "GETQUOTAROOT":
-			writeLine(`* QUOTAROOT "INBOX" ""`)
-			writeLine(`* QUOTA "" (STORAGE 512 10240)`)
+			s.mu.Lock()
+			qrLine := s.quotaRootLn
+			qLine := s.quotaLine
+			s.mu.Unlock()
+			if qrLine == "" {
+				qrLine = `* QUOTAROOT "INBOX" ""`
+			}
+			if qLine == "" {
+				qLine = `* QUOTA "" (STORAGE 512 10240)`
+			}
+			writeLine(qrLine)
+			writeLine(qLine)
 			writeLine(tag + " OK GETQUOTAROOT completed")
 		case "UID":
 			subCmd, subArgs, _ := strings.Cut(args, " ")
@@ -580,11 +623,18 @@ func (s *mockIMAPServer) handleMailboxCmd(tag, cmd, args string, byUID bool, sel
 			}
 			if strings.Contains(upperItems, "TEXT]") || strings.Contains(upperItems, "RFC822.TEXT") {
 				itemName := "RFC822.TEXT"
-				if strings.Contains(upperItems, "BODY.PEEK[TEXT]") || strings.Contains(upperItems, "BODY[TEXT]") {
+				isPeek := strings.Contains(upperItems, "BODY.PEEK[TEXT]")
+				if isPeek || strings.Contains(upperItems, "BODY[TEXT]") {
 					itemName = "BODY[TEXT]"
+				}
+				if !isPeek && !containsFold(m.flags, `\Seen`) {
+					m.flags = append(m.flags, `\Seen`)
 				}
 				parts = append(parts, fmt.Sprintf("%s {%d}\r\n%s", itemName, len(m.body), m.body))
 			} else if strings.Contains(upperItems, "BODY.PEEK[1]") || strings.Contains(upperItems, "BODY[1]") {
+				if !strings.Contains(upperItems, "BODY.PEEK[1]") && !containsFold(m.flags, `\Seen`) {
+					m.flags = append(m.flags, `\Seen`)
+				}
 				parts = append(parts, fmt.Sprintf("BODY[1] {%d}\r\n%s", len(m.body), m.body))
 			}
 			writeLine(fmt.Sprintf("* %d FETCH (%s)", msgn, strings.Join(parts, " ")))
@@ -696,19 +746,50 @@ func matchesMockSearch(m *mockMessage, upperArgs string) bool {
 	if strings.Contains(upperArgs, "SEEN") && !strings.Contains(upperArgs, "UNSEEN") && !containsFold(m.flags, `\Seen`) {
 		return false
 	}
-	if strings.Contains(upperArgs, `FROM "BOB"`) && !strings.Contains(strings.ToUpper(m.header), "BOB") {
-		return false
+	if idx := strings.Index(upperArgs, `FROM "`); idx >= 0 {
+		rest := upperArgs[idx+len(`FROM "`):]
+		if end := strings.IndexByte(rest, '"'); end >= 0 {
+			needle := rest[:end]
+			fromLine := extractMockHeaderLine(m.header, "FROM:")
+			if !strings.Contains(strings.ToUpper(fromLine), needle) {
+				return false
+			}
+		}
 	}
-	if strings.Contains(upperArgs, `FROM "CAROL"`) && !strings.Contains(strings.ToUpper(m.header), "CAROL") {
-		return false
+	if idx := strings.Index(upperArgs, `UID `); idx >= 0 {
+		rest := strings.TrimSpace(upperArgs[idx+len("UID "):])
+		seqSet, _, _ := strings.Cut(rest, " ")
+		if !inMockSet(m.uid, strings.Trim(seqSet, `"`)) {
+			return false
+		}
 	}
-	if strings.Contains(upperArgs, `HEADER "IN-REPLY-TO" "MSG-101@EXAMPLE.TEST"`) && !strings.Contains(strings.ToUpper(m.header), "IN-REPLY-TO: <MSG-101@EXAMPLE.TEST>") {
-		return false
-	}
-	if strings.Contains(upperArgs, `HEADER "MESSAGE-ID" "MSG-101@EXAMPLE.TEST"`) && !strings.Contains(strings.ToUpper(m.header), "MESSAGE-ID: <MSG-101@EXAMPLE.TEST>") {
-		return false
+	if idx := strings.Index(upperArgs, `HEADER "`); idx >= 0 {
+		rest := upperArgs[idx+len(`HEADER "`):]
+		if endName := strings.IndexByte(rest, '"'); endName >= 0 {
+			hdrName := rest[:endName]
+			afterName := strings.TrimSpace(rest[endName+1:])
+			if strings.HasPrefix(afterName, `"`) {
+				if endVal := strings.IndexByte(afterName[1:], '"'); endVal >= 0 {
+					hdrVal := afterName[1 : 1+endVal]
+					line := extractMockHeaderLine(m.header, hdrName+":")
+					if !strings.Contains(strings.ToUpper(line), hdrVal) {
+						return false
+					}
+				}
+			}
+		}
 	}
 	return true
+}
+
+func extractMockHeaderLine(rawHeader, upperPrefix string) string {
+	for _, line := range strings.Split(rawHeader, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(strings.ToUpper(trimmed), upperPrefix) {
+			return trimmed
+		}
+	}
+	return ""
 }
 
 func containsFold(slice []string, target string) bool {

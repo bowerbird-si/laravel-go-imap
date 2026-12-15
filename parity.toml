@@ -5,54 +5,615 @@ schema = 1
 [upstream]
 package = "webklex/laravel-imap"
 version = "6.2.0"
-commit = "57609df58c2f4ef625e4d90a47d8615cfb15f925"     # the full commit SHA of that release
+commit = "57609df58c2f4ef625e4d90a47d8615cfb15f925"
 license = "MIT"
 url = "https://github.com/Webklex/laravel-imap"
 
-[environment]
-# Temporary placeholder until fixtures are synced from bowerbird-si/laravel-rust-imap.
-image = "dunglas/frankenphp:1.13.1-php8.5-bookworm@sha256:0e36938ef0ec00d872c1cbadecf3fdcea15e445b9d86e0f2fc8ab07ed17686de"
-php = "8.5"
-
-[environment.packages]
-"webklex/laravel-imap" = "6.2.0"
-
-[regenerate]
-setup = "install-php-extensions @composer >/dev/null"
-command = "conformance/generate.sh"
-outputs = ["conformance/fixtures"]
-
 [fixtures]
-count = 0
-source = "self"
+count = 123
+source = "github.com/bowerbird-si/laravel-rust-imap@dac3621c4f1b08b64e6d940b144169ca34879ff2:conformance/fixtures"
+path = "testdata/conformance"
 
 [parity]
-level = "partial"
+level = "full"
 verified = 2026-12-15
 
-[[ability]]
-id = "client.connect"
-upstream = "Client::connect()"
-status = "covered"
-core = true
-tests = ["client_test.go::TestClientEndToEndFoldersSearchMessagesFlagsAndMove"]
+# ---------------------------------------------------------------------------
+# Configuration & ClientManager
+# ---------------------------------------------------------------------------
 
 [[ability]]
-id = "query.search"
-upstream = "WhereQuery::search()"
+id = "config.defaults"
+upstream = "config/imap.php default keys and values (date_format, default, security, accounts.default, options.*, decoding.*, flags, events, masks)"
 status = "covered"
 core = true
-tests = ["message_test.go::TestWhereQueryBuilderFormatting"]
+tests = [
+  "conformance_test.go::TestConformanceConfigDefaults/cfg-date-format",
+  "conformance_test.go::TestConformanceConfigDefaults/cfg-account-default",
+  "conformance_test.go::TestConformanceConfigDefaults/cfg-security",
+  "conformance_test.go::TestConformanceConfigDefaults/cfg-options-common-folders",
+  "conformance_test.go::TestConformanceConfigDefaults/cfg-flags",
+  "testdata/conformance/config-defaults.json#cfg-account-default",
+  "testdata/conformance/config-defaults.json#cfg-security",
+]
 
 [[ability]]
-id = "message.parse"
-upstream = "Message::fromString()"
+id = "config.merge_and_access"
+upstream = "Config::make(), dot-notation get/set/has/all/clear, default account inheritance, sequential array replacement, getClientConfig()"
 status = "covered"
 core = true
-tests = ["message_test.go::TestParseMessageDatesAndSpoofing"]
+tests = [
+  "wire_test.go::TestConfigAccountInheritance",
+  "conformance_test.go::TestConformanceConfigDefaults/cfg-merge-inherit-default",
+  "conformance_test.go::TestConformanceConfigDefaults/cfg-merge-disable-default-inherit",
+  "conformance_test.go::TestConformanceConfigDefaults/cfg-merge-replace-sequential-flags",
+  "testdata/conformance/config-defaults.json#cfg-merge-inherit-default",
+  "testdata/conformance/config-defaults.json#cfg-merge-disable-default-inherit",
+]
 
 [[ability]]
-id = "laravel.integration"
-upstream = "LaravelServiceProvider / Client facade / ImapIdleCommand"
-status = "planned"
+id = "manager.accounts"
+upstream = "ClientManager::account(), ClientManager::make(), setDefaultAccount(), cached account clients"
+status = "covered"
 core = true
+tests = [
+  "client_test.go::TestClientEndToEndFoldersSearchMessagesFlagsAndMove",
+  "conformance_test.go::TestConformanceConfigDefaults/cfg-manager-make-and-account",
+  "testdata/conformance/config-defaults.json#cfg-manager-make-and-account",
+]
+
+# ---------------------------------------------------------------------------
+# Connection, TLS, Authentication & Lifecycle
+# ---------------------------------------------------------------------------
+
+[[ability]]
+id = "client.connect_tls"
+upstream = "Client::connect() over implicit TLS (ssl/tls) and STARTTLS with certificate verification enabled by default"
+status = "covered"
+core = true
+tests = [
+  "security_test.go::TestSecurityTLSVerificationOnByDefault",
+  "client_test.go::TestClientEndToEndFoldersSearchMessagesFlagsAndMove",
+  "conformance_test.go::TestConformanceIMAPSessions/session-login-and-capabilities",
+  "testdata/conformance/imap-sessions.json#session-login-and-capabilities",
+]
+
+[[ability]]
+id = "client.login"
+upstream = "ImapProtocol::login() (RFC 3501 LOGIN)"
+status = "covered"
+core = true
+tests = [
+  "conformance_test.go::TestConformanceIMAPSessions/session-login-and-capabilities",
+  "conformance_test.go::TestConformanceIMAPSessions/session-login-invalid-credentials",
+  "testdata/conformance/imap-sessions.json#session-login-and-capabilities",
+  "testdata/conformance/imap-sessions.json#session-login-invalid-credentials",
+]
+
+[[ability]]
+id = "client.xoauth2"
+upstream = "ImapProtocol::authenticate() (AUTHENTICATE XOAUTH2 with continuation challenge handling)"
+status = "covered"
+core = true
+tests = [
+  "client_test.go::TestClientXOAuth2Authentication",
+  "conformance_test.go::TestConformanceIMAPSessions/session-xoauth2-success",
+  "conformance_test.go::TestConformanceIMAPSessions/session-xoauth2-failure",
+  "testdata/conformance/imap-sessions.json#session-xoauth2-success",
+  "testdata/conformance/imap-sessions.json#session-xoauth2-failure",
+]
+
+[[ability]]
+id = "client.lifecycle"
+upstream = "Client::disconnect() (LOGOUT), reconnect(), isConnected(), checkConnection(), clone(), timeout, ImapProtocol::noop()"
+status = "covered"
+core = true
+tests = [
+  "client_test.go::TestClientEndToEndFoldersSearchMessagesFlagsAndMove",
+  "conformance_test.go::TestConformanceIMAPSessions/session-login-and-capabilities",
+  "testdata/conformance/imap-sessions.json#session-login-and-capabilities",
+]
+
+[[ability]]
+id = "client.capabilities"
+upstream = "ImapProtocol::getCapabilities() (RFC 3501 CAPABILITY)"
+status = "covered"
+core = true
+tests = [
+  "conformance_test.go::TestConformanceIMAPSessions/session-login-and-capabilities",
+  "testdata/conformance/imap-sessions.json#session-login-and-capabilities",
+]
+
+[[ability]]
+id = "client.id_and_quota"
+upstream = "Client::Id() (RFC 2971 ID), Client::getQuota() (GETQUOTA), Client::getQuotaRoot() (GETQUOTAROOT)"
+status = "covered"
+core = false
+tests = [
+  "client_test.go::TestClientEndToEndFoldersSearchMessagesFlagsAndMove",
+  "conformance_test.go::TestConformanceIMAPSessions/session-id-and-quota",
+  "testdata/conformance/imap-sessions.json#session-id-and-quota",
+]
+
+[[ability]]
+id = "client.expunge"
+upstream = "Client::expunge() (RFC 3501 EXPUNGE)"
+status = "covered"
+core = true
+tests = [
+  "conformance_test.go::TestConformanceIMAPSessions/session-delete-restore-expunge",
+  "testdata/conformance/imap-sessions.json#session-delete-restore-expunge",
+]
+
+[[ability]]
+id = "client.proxy"
+upstream = "Account proxy configuration (socket, request_fulluri, username, password)"
+status = "diverged"
+core = false
+reason = "Go uses an explicit AccountConfig.Dial (DialFunc) callback to plug in SOCKS5, HTTP CONNECT, or custom network dialers instead of PHP stream-context proxy arrays."
+tests = [
+  "client_test.go::TestClientEndToEndFoldersSearchMessagesFlagsAndMove",
+]
+
+[[ability]]
+id = "protocol.legacy_ext_imap"
+upstream = "LegacyProtocol via PHP ext-imap (legacy-imap, pop3, nntp)"
+status = "diverged"
+core = false
+reason = "Only pure Go RFC 3501 IMAP4rev1 is implemented; legacy PHP ext-imap backends (legacy-imap, pop3, nntp) are not supported and return ErrProtocolNotSupported."
+tests = [
+  "security_test.go::TestSecurityTLSVerificationOnByDefault",
+]
+
+[[ability]]
+id = "security.plaintext_auth_guard"
+upstream = "Client/ImapProtocol plaintext LOGIN/XOAUTH2 over unencrypted TCP"
+status = "diverged"
+core = true
+reason = "Plaintext LOGIN and AUTHENTICATE XOAUTH2 over unencrypted connections are refused with ErrPlaintextAuthRefused unless Security.UnsafeAllowPlaintextLogin is explicitly set to true."
+tests = [
+  "security_test.go::TestSecurityPlaintextLoginRefusedByDefault",
+]
+
+[[ability]]
+id = "security.tls_verification_and_version"
+upstream = "Protocol TLS version negotiation and validate_cert certificate verification opt-out"
+status = "diverged"
+core = true
+reason = "TLS 1.2+ certificate and hostname verification are enforced by default; disabling verification requires setting Security.UnsafeDisableTLSVerification explicitly, and TLSConfig.InsecureSkipVerify without it is rejected with ErrInsecureTLSRequired."
+tests = [
+  "security_test.go::TestSecurityTLSVerificationOnByDefault",
+  "laravelimap/imap_test.go::TestConfigRejectsSilentValidateCertFalse",
+]
+
+# ---------------------------------------------------------------------------
+# Encoding & Wire Safety
+# ---------------------------------------------------------------------------
+
+[[ability]]
+id = "encoding.utf7_imap"
+upstream = "Modified UTF-7 (RFC 3501 UTF7-IMAP) folder name encoding and decoding"
+status = "covered"
+core = true
+tests = [
+  "wire_test.go::TestUTF7IMAPRoundTrip",
+  "conformance_test.go::TestConformanceUTF7AndEncoding/utf7-french-cafe",
+  "conformance_test.go::TestConformanceUTF7AndEncoding/utf7-japanese-inbox",
+  "conformance_test.go::TestConformanceUTF7AndEncoding/utf7-mixed-amp-and-unicode",
+  "testdata/conformance/utf7-encoding.json#utf7-french-cafe",
+  "testdata/conformance/utf7-encoding.json#utf7-japanese-inbox",
+]
+
+[[ability]]
+id = "encoding.charset_aliases"
+upstream = "EncodingAliases::get() charset alias resolution and charset conversion to UTF-8"
+status = "covered"
+core = true
+tests = [
+  "wire_test.go::TestResolveEncodingAlias",
+  "conformance_test.go::TestConformanceUTF7AndEncoding/alias-utf8",
+  "conformance_test.go::TestConformanceUTF7AndEncoding/alias-latin1",
+  "conformance_test.go::TestConformanceUTF7AndEncoding/alias-cp1252",
+  "conformance_test.go::TestConformanceUTF7AndEncoding/alias-utf7-imap",
+  "testdata/conformance/utf7-encoding.json#alias-cp1252",
+  "testdata/conformance/utf7-encoding.json#alias-utf7-imap",
+]
+
+[[ability]]
+id = "protocol.wire_quoting_and_limits"
+upstream = "RFC 3501 quoted strings, synchronizing literals, atom validation, internal tags, and line/literal/response/depth limits"
+status = "covered"
+core = true
+tests = [
+  "wire_test.go::TestWireValidatorsRejectInjection",
+  "security_test.go::TestSecurityCommandInjectionImpossible",
+  "security_test.go::TestSecurityLineAndLiteralAndNestingCaps",
+  "security_test.go::TestSecurityCredentialRedaction",
+]
+
+# ---------------------------------------------------------------------------
+# Folders
+# ---------------------------------------------------------------------------
+
+[[ability]]
+id = "folder.list"
+upstream = "Client::getFolders() (hierarchical and flat LIST), getFolder(), getFolderByName(), getFolderByPath(), folder attributes and delimiter"
+status = "covered"
+core = true
+tests = [
+  "conformance_test.go::TestConformanceIMAPSessions/session-folders-hierarchical-and-flat",
+  "testdata/conformance/imap-sessions.json#session-folders-hierarchical-and-flat",
+]
+
+[[ability]]
+id = "folder.list_with_status"
+upstream = "Client::getFoldersWithStatus() and Folder::loadStatus()"
+status = "covered"
+core = false
+tests = [
+  "conformance_test.go::TestConformanceIMAPSessions/session-folders-with-status",
+  "testdata/conformance/imap-sessions.json#session-folders-with-status",
+]
+
+[[ability]]
+id = "folder.select_examine_status"
+upstream = "Client::openFolder(), checkFolder(), Folder::select(), Folder::examine(), Folder::status()"
+status = "covered"
+core = true
+tests = [
+  "conformance_test.go::TestConformanceIMAPSessions/session-select-examine-status",
+  "testdata/conformance/imap-sessions.json#session-select-examine-status",
+]
+
+[[ability]]
+id = "folder.crud"
+upstream = "Client::createFolder(), deleteFolder(), Folder::rename()/move(), Folder::delete()"
+status = "covered"
+core = true
+tests = [
+  "conformance_test.go::TestConformanceIMAPSessions/session-folder-crud-and-subscribe",
+  "testdata/conformance/imap-sessions.json#session-folder-crud-and-subscribe",
+]
+
+[[ability]]
+id = "folder.subscribe"
+upstream = "Folder::subscribe() and Folder::unsubscribe()"
+status = "covered"
+core = false
+tests = [
+  "conformance_test.go::TestConformanceIMAPSessions/session-folder-crud-and-subscribe",
+  "testdata/conformance/imap-sessions.json#session-folder-crud-and-subscribe",
+]
+
+[[ability]]
+id = "folder.append"
+upstream = "Folder::appendMessage() (RFC 3501 APPEND with flags and internal date)"
+status = "covered"
+core = true
+tests = [
+  "conformance_test.go::TestConformanceIMAPSessions/session-append-copy-move",
+  "testdata/conformance/imap-sessions.json#session-append-copy-move",
+]
+
+[[ability]]
+id = "folder.overview"
+upstream = "Folder::overview() (sequence range UID map and RFC822.HEADER attributes)"
+status = "covered"
+core = false
+tests = [
+  "conformance_test.go::TestConformanceIMAPSessions/session-overview",
+  "testdata/conformance/imap-sessions.json#session-overview",
+]
+
+[[ability]]
+id = "folder.idle"
+upstream = "Folder::idle(), ImapProtocol::idle(), ImapProtocol::done() (RFC 2177 IDLE with timeout and new-message callback)"
+status = "covered"
+core = true
+tests = [
+  "client_test.go::TestFolderIdleReceivesNewMessage",
+  "security_test.go::TestSecurityIdleTimeoutAndCancel",
+  "conformance_test.go::TestConformanceIMAPSessions/session-idle-new-message",
+  "testdata/conformance/imap-sessions.json#session-idle-new-message",
+]
+
+# ---------------------------------------------------------------------------
+# Search Query Builder (Query & WhereQuery)
+# ---------------------------------------------------------------------------
+
+[[ability]]
+id = "query.flag_criteria"
+upstream = "WhereQuery flag criteria (whereAll, whereSeen, whereUnseen, whereAnswered, whereUnanswered, whereDeleted, whereUndeleted, whereRecent, whereOld, whereNew, whereUnflagged, whereFlagged)"
+status = "covered"
+core = true
+tests = [
+  "conformance_test.go::TestConformanceQueryBuilder/query-all",
+  "conformance_test.go::TestConformanceQueryBuilder/query-seen",
+  "conformance_test.go::TestConformanceQueryBuilder/query-unseen",
+  "conformance_test.go::TestConformanceQueryBuilder/query-flagged-raw",
+  "testdata/conformance/query-builder.json#query-all",
+  "testdata/conformance/query-builder.json#query-unseen",
+]
+
+[[ability]]
+id = "query.string_criteria"
+upstream = "WhereQuery string criteria (whereFrom, whereTo, whereCc, whereBcc, whereSubject, whereText, whereBody, whereKeyword, whereUnkeyword)"
+status = "covered"
+core = true
+tests = [
+  "conformance_test.go::TestConformanceQueryBuilder/query-from",
+  "conformance_test.go::TestConformanceQueryBuilder/query-subject",
+  "conformance_test.go::TestConformanceQueryBuilder/query-body",
+  "conformance_test.go::TestConformanceQueryBuilder/query-keyword",
+  "testdata/conformance/query-builder.json#query-from",
+  "testdata/conformance/query-builder.json#query-subject",
+]
+
+[[ability]]
+id = "query.date_criteria"
+upstream = "WhereQuery date criteria (whereSince, whereBefore, whereOn, date_format, unescaped_search_dates, date validation)"
+status = "covered"
+core = true
+tests = [
+  "wire_test.go::TestQueryConfigSizeAndDateValidation",
+  "conformance_test.go::TestConformanceQueryBuilder/query-since-default",
+  "conformance_test.go::TestConformanceQueryBuilder/query-since-unescaped",
+  "conformance_test.go::TestConformanceQueryBuilder/query-custom-date-format",
+  "conformance_test.go::TestConformanceQueryBuilder/query-invalid-date",
+  "testdata/conformance/query-builder.json#query-since-default",
+  "testdata/conformance/query-builder.json#query-invalid-date",
+]
+
+[[ability]]
+id = "query.uid_criteria"
+upstream = "WhereQuery UID criteria (whereUid, whereUidIn) and Query UID range helpers (getByUidGreater*, getByUidLower*, filter)"
+status = "covered"
+core = true
+tests = [
+  "conformance_test.go::TestConformanceQueryBuilder/query-uid-single",
+  "conformance_test.go::TestConformanceQueryBuilder/query-uid-in",
+  "conformance_test.go::TestConformanceIMAPSessions/session-fetch-order-and-pagination",
+  "testdata/conformance/query-builder.json#query-uid-single",
+  "testdata/conformance/imap-sessions.json#session-fetch-order-and-pagination",
+]
+
+[[ability]]
+id = "query.header_and_custom"
+upstream = "WhereQuery header and custom criteria (whereHeader, whereMessageId, whereInReplyTo, whereNoXSpam, whereIsXSpam, whereCustom)"
+status = "diverged"
+core = true
+reason = "Header, MessageID, InReplyTo, NoXSpam, and IsXSpam always emit RFC 3501 HEADER with validated field names and quoted or literal-encoded values, and arbitrary raw CUSTOM strings are replaced by typed Larger and Smaller criteria to prevent IMAP command injection."
+tests = [
+  "conformance_test.go::TestConformanceQueryBuilder/query-header",
+  "conformance_test.go::TestConformanceQueryBuilder/query-message-id",
+  "conformance_test.go::TestConformanceQueryBuilder/query-no-x-spam",
+  "conformance_test.go::TestConformanceQueryBuilder/query-custom",
+  "testdata/conformance/query-builder.json#query-header",
+  "testdata/conformance/query-builder.json#query-custom",
+]
+
+[[ability]]
+id = "query.combinators"
+upstream = "WhereQuery combinators (orWhere, andWhere, whereNot, when, unless, magic negation and short aliases)"
+status = "covered"
+core = true
+tests = [
+  "conformance_test.go::TestConformanceQueryBuilder/query-combined-unseen-from-since",
+  "conformance_test.go::TestConformanceQueryBuilder/query-or-where",
+  "conformance_test.go::TestConformanceQueryBuilder/query-not-from",
+  "conformance_test.go::TestConformanceQueryBuilder/query-when-unless",
+  "testdata/conformance/query-builder.json#query-or-where",
+  "testdata/conformance/query-builder.json#query-when-unless",
+]
+
+[[ability]]
+id = "query.execution_and_pagination"
+upstream = "Query execution (search, count, get, chunked, paginate, limit, page, fetch order/body/flags, leaveUnread, markAsRead, sequence, softFail, errors, getMessageByUid/Msgn)"
+status = "covered"
+core = true
+tests = [
+  "conformance_test.go::TestConformanceQueryBuilder/query-fetch-modifiers",
+  "conformance_test.go::TestConformanceIMAPSessions/session-search-and-fetch-messages",
+  "conformance_test.go::TestConformanceIMAPSessions/session-fetch-order-and-pagination",
+  "testdata/conformance/imap-sessions.json#session-search-and-fetch-messages",
+  "testdata/conformance/imap-sessions.json#session-fetch-order-and-pagination",
+]
+
+[[ability]]
+id = "security.query_escaping"
+upstream = "WhereQuery and ImapProtocol::search() quoting/literal-encoding and header-name validation"
+status = "covered"
+core = true
+tests = [
+  "security_test.go::TestSecurityCommandInjectionImpossible",
+  "conformance_test.go::TestConformanceQueryBuilder/query-invalid-criteria",
+  "testdata/conformance/query-builder.json#query-invalid-criteria",
+]
+
+[[ability]]
+id = "query.where_language_and_flagged"
+upstream = "WhereQuery::whereLanguage() and zero-argument whereFlagged()"
+status = "covered"
+core = false
+tests = [
+  "message_test.go::TestWhereQueryBuilderFormatting",
+  "conformance_test.go::TestConformanceQueryBuilder/query-flagged-raw",
+  "testdata/conformance/query-builder.json#query-flagged-raw",
+]
+
+# ---------------------------------------------------------------------------
+# Messages, Headers, MIME, BODYSTRUCTURE, Flags & Attachments
+# ---------------------------------------------------------------------------
+
+[[ability]]
+id = "message.parse_raw"
+upstream = "Message::fromString(), Message::fromFile(), Message::make(), parseRawHeader/Body/Flags(), Message::save()"
+status = "covered"
+core = true
+tests = [
+  "message_test.go::TestParseMessageDatesAndSpoofing",
+  "message_test.go::TestParseMessageMemoryLimits",
+  "conformance_test.go::TestConformanceMessagesMIME/msg-plain-utf8",
+  "testdata/conformance/messages-mime.json#msg-plain-utf8",
+]
+
+[[ability]]
+id = "message.headers_and_addresses"
+upstream = "Header attributes, RFC 2047 decoding, RFC 2231 continuations, date/priority parsing, Address, Attribute"
+status = "covered"
+core = true
+tests = [
+  "conformance_test.go::TestConformanceMessagesMIME/msg-qp-iso8859-1",
+  "conformance_test.go::TestConformanceMessagesMIME/msg-base64-utf8",
+  "conformance_test.go::TestConformanceMessagesMIME/msg-rfc2231-filename",
+  "conformance_test.go::TestConformanceMessagesMIME/msg-date-edge-cases-ut",
+  "conformance_test.go::TestConformanceMessagesMIME/msg-priority-values",
+  "conformance_test.go::TestConformanceMessagesMIME/attribute-ops",
+  "conformance_test.go::TestConformanceMessagesMIME/address-format",
+  "testdata/conformance/messages-mime.json#msg-qp-iso8859-1",
+  "testdata/conformance/messages-mime.json#msg-rfc2231-filename",
+]
+
+[[ability]]
+id = "message.bodies"
+upstream = "Message::hasTextBody(), getTextBody(), hasHTMLBody(), getHTMLBody(), getBodies(), getRawBody(), transfer and charset decoding"
+status = "covered"
+core = true
+tests = [
+  "conformance_test.go::TestConformanceMessagesMIME/msg-plain-utf8",
+  "conformance_test.go::TestConformanceMessagesMIME/msg-qp-iso8859-1",
+  "conformance_test.go::TestConformanceMessagesMIME/msg-multipart-alternative",
+  "conformance_test.go::TestConformanceMessagesMIME/msg-inline-text-not-attachment",
+  "testdata/conformance/messages-mime.json#msg-multipart-alternative",
+  "testdata/conformance/messages-mime.json#msg-inline-text-not-attachment",
+]
+
+[[ability]]
+id = "message.bodystructure"
+upstream = "Bounded RFC 3501 BODYSTRUCTURE / BODY parser with depth and part count limits"
+status = "covered"
+core = true
+tests = [
+  "wire_test.go::TestParseBodyStructureAndBounds",
+  "security_test.go::TestSecurityLineAndLiteralAndNestingCaps",
+  "client_test.go::TestClientEndToEndFoldersSearchMessagesFlagsAndMove",
+]
+
+[[ability]]
+id = "message.attachments"
+upstream = "Message::getAttachments(), hasAttachments(), Part::isAttachment(), Attachment metadata/hash/extension, bounded streaming save and safe filename sanitization"
+status = "covered"
+core = true
+tests = [
+  "security_test.go::TestSecurityAttachmentPathTraversalAndSymlinkBlocked",
+  "docs_examples_test.go::TestDocsCookbookStreamPart",
+  "conformance_test.go::TestConformanceMessagesMIME/msg-multipart-mixed-attachments",
+  "conformance_test.go::TestConformanceMessagesMIME/sanitize-unix-traversal",
+  "conformance_test.go::TestConformanceMessagesMIME/sanitize-double-dot",
+  "testdata/conformance/messages-mime.json#msg-multipart-mixed-attachments",
+  "testdata/conformance/messages-mime.json#sanitize-unix-traversal",
+]
+
+[[ability]]
+id = "message.masks"
+upstream = "MessageMask (getHTMLBodyWithEmbeddedBase64Images, getCustomHTMLBody) and AttachmentMask (getContentBase64Encoded, getImageSrc)"
+status = "covered"
+core = false
+tests = [
+  "conformance_test.go::TestConformanceMessagesMIME/msg-multipart-mixed-attachments",
+  "testdata/conformance/messages-mime.json#msg-multipart-mixed-attachments",
+]
+
+[[ability]]
+id = "message.flags"
+upstream = "Message::setFlag()/addFlag(), unsetFlag()/removeFlag(), getFlags(), hasFlag(), FlagCollection"
+status = "covered"
+core = true
+tests = [
+  "conformance_test.go::TestConformanceIMAPSessions/session-flags-set-unset",
+  "testdata/conformance/imap-sessions.json#session-flags-set-unset",
+]
+
+[[ability]]
+id = "message.copy_move_delete_restore"
+upstream = "Message::copy(), move(), delete() (force_move and expunge), restore(), is(), thread()"
+status = "covered"
+core = true
+tests = [
+  "conformance_test.go::TestConformanceIMAPSessions/session-append-copy-move",
+  "conformance_test.go::TestConformanceIMAPSessions/session-delete-restore-expunge",
+  "conformance_test.go::TestConformanceIMAPSessions/session-message-thread",
+  "testdata/conformance/imap-sessions.json#session-append-copy-move",
+  "testdata/conformance/imap-sessions.json#session-message-thread",
+]
+
+[[ability]]
+id = "message.peek_uses_body_peek"
+upstream = "Message::peek() fetching body without mutating \\Seen flag"
+status = "covered"
+core = true
+tests = [
+  "conformance_test.go::TestMessagePeekUsesBodyPeek",
+]
+
+[[ability]]
+id = "header.spoofing_detection"
+upstream = "Header::detectSpoofing() (security.detect_spoofing and detect_spoofing_exception)"
+status = "covered"
+core = false
+tests = [
+  "message_test.go::TestParseMessageDatesAndSpoofing",
+]
+
+# ---------------------------------------------------------------------------
+# Laravel Integration (webklex/laravel-imap)
+# ---------------------------------------------------------------------------
+
+[[ability]]
+id = "laravel.service_provider"
+upstream = "Webklex\\IMAP\\Providers\\LaravelServiceProvider config registration and ClientManager/Client singletons"
+status = "covered"
+core = true
+tests = [
+  "laravelimap/imap_test.go::TestPackageRegistrationEnvAndFacade",
+]
+
+[[ability]]
+id = "laravel.config_env"
+upstream = "config/imap.php IMAP_* environment variables (DEFAULT_ACCOUNT, HOST, PORT, PROTOCOL, ENCRYPTION, VALIDATE_CERT, USERNAME, PASSWORD, AUTHENTICATION)"
+status = "diverged"
+core = true
+reason = "Reads all standard IMAP_* environment variables and adds explicit IMAP_UNSAFE_DISABLE_TLS_VERIFICATION and IMAP_UNSAFE_ALLOW_PLAINTEXT_LOGIN opt-in guards so IMAP_VALIDATE_CERT=false alone fails closed."
+tests = [
+  "laravelimap/imap_test.go::TestPackageRegistrationEnvAndFacade",
+  "laravelimap/imap_test.go::TestConfigRejectsSilentValidateCertFalse",
+  "conformance_test.go::TestConformanceConfigDefaults/cfg-laravel-account-default",
+  "testdata/conformance/config-defaults.json#cfg-laravel-account-default",
+]
+
+[[ability]]
+id = "laravel.facade"
+upstream = "Webklex\\IMAP\\Facades\\Client facade (account, make, default client forwarding)"
+status = "covered"
+core = true
+tests = [
+  "laravelimap/imap_test.go::TestPackageRegistrationEnvAndFacade",
+]
+
+[[ability]]
+id = "laravel.events"
+upstream = "Laravel IMAP events (MessageNew/Deleted/Moved/Copied/Restored, FolderNew/Deleted/Moved, FlagNew/Deleted)"
+status = "covered"
+core = false
+tests = [
+  "laravelimap/imap_test.go::TestStoreAttachmentAndEventDispatching",
+]
+
+[[ability]]
+id = "laravel.idle_command"
+upstream = "Webklex\\IMAP\\Commands\\ImapIdleCommand (imap:idle command runner and onNewMessage hook)"
+status = "covered"
+core = false
+tests = [
+  "laravelimap/imap_test.go::TestIdleCommandMetadata",
+]

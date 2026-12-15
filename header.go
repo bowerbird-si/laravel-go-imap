@@ -215,12 +215,20 @@ func headerFromMailMime(part *mailmime.Part, rawHeader string, cfg Config) (*Hea
 		h.MessageID = clean
 		h.Attributes["message_id"] = []string{clean}
 	}
-	if irt := part.HeaderValue(mailmime.HeaderInReplyTo); irt != "" {
+	if irt := firstRawHeaderValue(part, "In-Reply-To"); irt != "" {
+		ids := splitMessageIDs(irt)
+		h.InReplyTo = ids
+		h.Attributes["in_reply_to"] = ids
+	} else if irt := part.HeaderValue(mailmime.HeaderInReplyTo); irt != "" {
 		ids := splitMessageIDs(irt)
 		h.InReplyTo = ids
 		h.Attributes["in_reply_to"] = ids
 	}
-	if refs := part.HeaderValue(mailmime.HeaderReferences); refs != "" {
+	if refs := firstRawHeaderValue(part, "References"); refs != "" {
+		ids := splitMessageIDs(refs)
+		h.References = ids
+		h.Attributes["references"] = ids
+	} else if refs := part.HeaderValue(mailmime.HeaderReferences); refs != "" {
 		ids := splitMessageIDs(refs)
 		h.References = ids
 		h.Attributes["references"] = ids

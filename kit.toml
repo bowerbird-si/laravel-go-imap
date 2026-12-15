@@ -36,4 +36,4 @@ test_386_exclude = ["./laravelimap/..."]  # go.laravel.com@v0.3.0/pagination ove
 # TEST_DATABASE_URL = "{postgres_url}"
 
 [ci.skip]
-parity = "Shared PHP fixtures are owned by laravel-rust-imap and will be synced once published."
+# step = "Why this step doesn't apply, in a sentence."

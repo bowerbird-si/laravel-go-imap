@@ -1305,6 +1305,31 @@ func (p *Protocol) Copy(ctx context.Context, sequenceSet, destMailbox string, se
 	return p.copyLocked(ctx, sequenceSet, destMailbox, seq)
 }
 
+// CopyMany copies the given message IDs to destMailbox (PHP equivalent: ImapProtocol::copyManyMessages()).
+func (p *Protocol) CopyMany(ctx context.Context, ids []uint32, destMailbox string, seq SequenceType) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	return p.Copy(ctx, joinUint32Set(ids), destMailbox, seq)
+}
+
+// MoveMany moves the given message IDs to destMailbox with RFC 4315 fallback
+// (PHP equivalent: ImapProtocol::moveManyMessages()).
+func (p *Protocol) MoveMany(ctx context.Context, ids []uint32, destMailbox string, seq SequenceType) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	return p.Move(ctx, joinUint32Set(ids), destMailbox, seq)
+}
+
+func joinUint32Set(ids []uint32) string {
+	parts := make([]string, len(ids))
+	for i, id := range ids {
+		parts[i] = strconv.FormatUint(uint64(id), 10)
+	}
+	return strings.Join(parts, ",")
+}
+
 func (p *Protocol) copyLocked(ctx context.Context, sequenceSet, destMailbox string, seq SequenceType) error {
 	if err := ValidateSequenceSet(sequenceSet); err != nil {
 		return err

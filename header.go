@@ -287,6 +287,14 @@ func parseMessageDate(part *mailmime.Part, rawDate string, fallbackDate *time.Ti
 		cleaned += "C"
 	}
 
+	// Handle "14 Sep 2019 00:10:08 UTC +0200" where both UTC and numeric offset appear:
+	// PHP Carbon parses "UTC" as the zone and ignores the trailing offset.
+	if idx := strings.Index(cleaned, " UTC "); idx > 0 {
+		if t, ok := tryParseDateLayouts(cleaned[:idx+4]); ok {
+			return &t, nil
+		}
+	}
+
 	// Fast path: mailmime RFC 5322 DateHeader if unmodified.
 	if cleaned == strings.TrimSpace(rawDate) {
 		if dh := part.DateHeader("Date"); dh != nil {
@@ -313,12 +321,20 @@ func parseMessageDate(part *mailmime.Part, rawDate string, fallbackDate *time.Ti
 	candidate = strings.TrimSpace(candidate)
 	candidate = reCommaAfterDay.ReplaceAllString(candidate, "$1, $2 ")
 
-	// Strip non-English weekday prefix like "Di., " or "Mi., " or "fr., " and dots after month.
+	// Strip non-English or non-standard weekday prefix like "Di., ", "Mi., ", "fr., ", "Thur, "
+	// and stray commas after day ("10, Dec 2022").
 	if _, afterComma, ok := strings.Cut(candidate, ","); ok {
 		noWeekday := strings.TrimSpace(afterComma)
+		noWeekday = strings.ReplaceAll(noWeekday, ",", "")
 		noWeekday = normalizeLocalizedMonths(noWeekday)
 		if t, ok := tryParseDateLayouts(noWeekday); ok {
 			return &t, nil
+		}
+		fields := strings.Fields(noWeekday)
+		if len(fields) >= 7 {
+			if t, ok := tryParseDateLayouts(strings.Join(fields[:len(fields)-2], " ")); ok {
+				return &t, nil
+			}
 		}
 	}
 
@@ -374,6 +390,10 @@ var extraDateLayouts = []string{
 	"02 Jan 2006 15:04:05 MST",
 	"2 Jan 06 15:04:05 -0700",
 	"2 Jan 06 15:04:05 MST",
+	"2 Jan 06 03:04:05 PM -07:00",
+	"2 Jan 2006 03:04:05 PM -07:00",
+	"2 Jan 06 03:04:05 PM -0700",
+	"2 Jan 2006 03:04:05 PM -0700",
 	"Mon, 2 Jan 06 15:04:05 -0700",
 	"Mon, 2 Jan 06 15:04:05 MST",
 	"2006-01-02 15:04:05 -0700",

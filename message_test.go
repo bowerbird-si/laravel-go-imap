@@ -24,6 +24,11 @@ func TestParseMessageDatesAndSpoofing(t *testing.T) {
 		{"german_dup", "Di., 15 Feb. 2022 06:52:44 +0100 (MEZ)/Di., 15 Feb. 2022 06:52:44 +0100 (MEZ)", 2022},
 		{"french_dup", "fr., 25 nov. 2022 06:27:14 +0100/fr., 25 nov. 2022 06:27:14 +0100", 2022},
 		{"double_tz_comment", "Mon, 20 Nov 2017 20:31:31 +0800 (GMT+8:00)", 2017},
+		{"ampm_tz", "22 Jun 18 03:56:36 PM -05:00 (GMT -05:00)", 2018},
+		{"ut_plus_offset", "14 Sep 2019 00:10:08 UT +0200", 2019},
+		{"dup_time_offset", "Tue, 08 Nov 2022 18:47:20 +0000 14:03:33 +0000", 2022},
+		{"comma_after_day", "Sat, 10, Dec 2022 09:35:19 +0100", 2022},
+		{"thur_weekday", "Thur, 16 Mar 2023 15:33:07 +0400", 2023},
 	}
 	for _, tc := range dateCases {
 		t.Run(tc.name, func(t *testing.T) {

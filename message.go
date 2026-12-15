@@ -266,6 +266,10 @@ func (m *Message) extractParts(mm *mailmime.Message, cfg Config) error {
 
 		isAtt := classifyPartAsAttachment(primary, subtype, disp, filename, name, hasCID, dispositions)
 		if isAtt {
+			if !p.HasContent() {
+				partNum++
+				continue
+			}
 			data, err := p.BinaryContent()
 			if err != nil {
 				return fmt.Errorf("%w: %w", ErrMessageContentFetching, err)
@@ -324,9 +328,13 @@ func (m *Message) extractParts(mm *mailmime.Message, cfg Config) error {
 			}
 			m.Attachments = append(m.Attachments, att)
 		} else {
-			text, err := p.Content()
-			if err != nil {
-				return fmt.Errorf("%w: %w", ErrMessageContentFetching, err)
+			var text string
+			if p.HasContent() {
+				var err error
+				text, err = p.Content()
+				if err != nil {
+					return fmt.Errorf("%w: %w", ErrMessageContentFetching, err)
+				}
 			}
 			key := subtype
 			if key == "" || key == "plain" {

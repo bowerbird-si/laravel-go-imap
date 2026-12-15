@@ -7,6 +7,8 @@ import (
 	"strings"
 	"unicode/utf16"
 	"unicode/utf8"
+
+	"golang.org/x/text/encoding/ianaindex"
 )
 
 // wireToken represents a single pre-validated IMAP command argument.
@@ -300,4 +302,54 @@ func DecodeUTF7IMAP(s string) (string, error) {
 		}
 	}
 	return out.String(), nil
+}
+
+// ResolveEncodingAlias resolves a charset name or common IANA/RFC 3501 alias to its canonical
+// charset identifier, returning fallback (or "UTF-8" when fallback is empty) for empty or
+// unrecognized names.
+func ResolveEncodingAlias(name, fallback string) string {
+	if fallback == "" {
+		fallback = "UTF-8"
+	}
+	trimmed := strings.TrimSpace(name)
+	if trimmed == "" {
+		return fallback
+	}
+	lower := strings.ToLower(trimmed)
+	switch lower {
+	case "utf-7-imap", "utf7-imap", "utf7imap":
+		return "UTF7-IMAP"
+	case "us-ascii", "ascii", "ansi_x3.4-1968":
+		return "us-ascii"
+	case "utf-8", "utf8":
+		return "UTF-8"
+	case "gb2312", "gb-2312":
+		return "GB2312"
+	case "latin1", "latin-1", "iso88591", "iso-8859-1", "iso_8859-1":
+		return "ISO-8859-1"
+	case "cp1250", "windows-1250":
+		return "windows-1250"
+	case "cp1251", "windows-1251":
+		return "windows-1251"
+	case "cp1252", "windows-1252":
+		return "windows-1252"
+	case "cp1253", "windows-1253":
+		return "windows-1253"
+	case "cp1254", "windows-1254":
+		return "windows-1254"
+	case "cp1255", "windows-1255":
+		return "windows-1255"
+	case "cp1256", "windows-1256":
+		return "windows-1256"
+	case "cp1257", "windows-1257":
+		return "windows-1257"
+	case "cp1258", "windows-1258":
+		return "windows-1258"
+	}
+	if enc, err := ianaindex.IANA.Encoding(trimmed); err == nil && enc != nil {
+		if canon, err := ianaindex.IANA.Name(enc); err == nil && canon != "" {
+			return canon
+		}
+	}
+	return fallback
 }

@@ -495,6 +495,9 @@ func (a AccountConfig) MarshalJSON() ([]byte, error) {
 type Config struct {
 	// DefaultAccount is the default account name resolved by ClientManager.Account("") (default "default").
 	DefaultAccount string
+	// DisableDefaultInherit prevents named accounts from inheriting zero-valued fields from the
+	// default account (PHP equivalent: "default" => false).
+	DisableDefaultInherit bool
 	// DateFormat is the Go time layout used for search dates (default "02-Jan-2006", matching PHP "d-M-Y").
 	DateFormat string
 	// Accounts maps account names to their connection configuration.
@@ -544,7 +547,11 @@ func (c Config) Validate() error {
 	if err := c.Limits.withDefaults().Validate(); err != nil {
 		return err
 	}
-	for name, acct := range c.Accounts {
+	for name := range c.Accounts {
+		acct, err := c.AccountConfig(name)
+		if err != nil {
+			return fmt.Errorf("account %q: %w", name, err)
+		}
 		if err := acct.Validate(c.Security, c.Limits); err != nil {
 			return fmt.Errorf("account %q: %w", name, err)
 		}
@@ -553,18 +560,77 @@ func (c Config) Validate() error {
 }
 
 // AccountConfig returns the resolved AccountConfig for name (falling back to DefaultAccount
-// when name is empty).
+// when name is empty). When DisableDefaultInherit is false, zero-valued fields on a named account
+// inherit from the default account (or DefaultAccountConfig when no default account is present).
 func (c Config) AccountConfig(name string) (AccountConfig, error) {
+	defaultName := c.DefaultAccount
+	if defaultName == "" {
+		defaultName = "default"
+	}
 	if name == "" {
-		name = c.DefaultAccount
-		if name == "" {
-			name = "default"
+		name = defaultName
+	}
+	acct, ok := c.Accounts[name]
+	if !ok {
+		return AccountConfig{}, fmt.Errorf("%w: account %q not configured", ErrInvalidConfig, name)
+	}
+	out := acct.Clone()
+	if !c.DisableDefaultInherit && name != defaultName {
+		base := DefaultAccountConfig()
+		if def, hasDef := c.Accounts[defaultName]; hasDef {
+			base = def.Clone()
 		}
+		out = mergeAccountDefaults(out, base)
 	}
-	if acct, ok := c.Accounts[name]; ok {
-		return acct.Clone(), nil
+	return out, nil
+}
+
+func mergeAccountDefaults(acct, base AccountConfig) AccountConfig {
+	if acct.Host == "" {
+		acct.Host = base.Host
 	}
-	return AccountConfig{}, fmt.Errorf("%w: account %q not configured", ErrInvalidConfig, name)
+	if acct.Port == 0 && (acct.Encryption == "" || normalizeEncryption(acct.Encryption) == normalizeEncryption(base.Encryption)) {
+		acct.Port = base.Port
+	}
+	if acct.Protocol == "" {
+		acct.Protocol = base.Protocol
+	}
+	if acct.Encryption == "" {
+		acct.Encryption = base.Encryption
+	}
+	if acct.Username == "" {
+		acct.Username = base.Username
+	}
+	if acct.Password == "" {
+		acct.Password = base.Password
+	}
+	if acct.Authentication == "" {
+		acct.Authentication = base.Authentication
+	}
+	if acct.RFC == "" {
+		acct.RFC = base.RFC
+	}
+	if acct.Timeout == 0 {
+		acct.Timeout = base.Timeout
+	}
+	if len(acct.Extensions) == 0 && len(base.Extensions) > 0 {
+		acct.Extensions = slices.Clone(base.Extensions)
+	}
+	if acct.TLSConfig == nil && base.TLSConfig != nil {
+		acct.TLSConfig = base.TLSConfig.Clone()
+	}
+	if acct.Dial == nil && base.Dial != nil {
+		acct.Dial = base.Dial
+	}
+	if acct.Security == nil && base.Security != nil {
+		s := *base.Security
+		acct.Security = &s
+	}
+	if acct.Limits == nil && base.Limits != nil {
+		l := *base.Limits
+		acct.Limits = &l
+	}
+	return acct
 }
 
 // String formats Config with account credentials redacted.

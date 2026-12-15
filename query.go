@@ -19,6 +19,7 @@ const (
 	critAtom                              // KEYWORD <atom>, UNKEYWORD <atom>
 	critSeqSet                            // UID <sequence-set>
 	critHeader                            // HEADER <field-name> <value>
+	critUint64                            // LARGER <n>, SMALLER <n>
 	critOp                                // OR, AND, NOT
 )
 
@@ -59,26 +60,29 @@ var allowedSearchCriteria = map[string]searchCriterionKind{
 	"UNKEYWORD":  critAtom,
 	"UID":        critSeqSet,
 	"HEADER":     critHeader,
+	"LARGER":     critUint64,
+	"SMALLER":    critUint64,
 }
 
 // WhereQuery builds and executes injection-safe RFC 3501 IMAP SEARCH and FETCH queries
 // (PHP equivalent: Webklex\PHPIMAP\Query\WhereQuery and Webklex\PHPIMAP\Query\Query).
 type WhereQuery struct {
-	client       *Client
-	folderPath   string
-	clauses      []searchClause
-	buildErr     error
-	extensions   []string
-	limit        int
-	page         int
-	fetchOptions FetchOption
-	fetchBody    bool
-	fetchFlags   bool
-	sequence     SequenceType
-	fetchOrder   FetchOrder
-	dateFormat   string
-	softFail     bool
-	errors       map[uint32]error
+	client               *Client
+	folderPath           string
+	clauses              []searchClause
+	buildErr             error
+	extensions           []string
+	limit                int
+	page                 int
+	fetchOptions         FetchOption
+	fetchBody            bool
+	fetchFlags           bool
+	sequence             SequenceType
+	fetchOrder           FetchOrder
+	dateFormat           string
+	unescapedSearchDates bool
+	softFail             bool
+	errors               map[uint32]error
 }
 
 // NewQuery creates a standalone WhereQuery bound to client (or nil for offline query building).
@@ -87,18 +91,26 @@ func NewQuery(client *Client, folderPath string, extensions ...string) *WhereQue
 	if client != nil {
 		cfg = client.config
 	}
+	q := NewQueryWithConfig(cfg, folderPath, extensions...)
+	q.client = client
+	return q
+}
+
+// NewQueryWithConfig creates an offline WhereQuery configured with cfg (date format, fetch defaults,
+// and unescaped-search-date formatting).
+func NewQueryWithConfig(cfg Config, folderPath string, extensions ...string) *WhereQuery {
 	q := &WhereQuery{
-		client:       client,
-		folderPath:   folderPath,
-		page:         1,
-		fetchOptions: cfg.Options.Fetch,
-		fetchBody:    cfg.Options.FetchBody,
-		fetchFlags:   cfg.Options.FetchFlags,
-		sequence:     cfg.Options.Sequence,
-		fetchOrder:   cfg.Options.FetchOrder,
-		dateFormat:   phpDateFormatToGo(cfg.DateFormat),
-		softFail:     cfg.Options.SoftFail,
-		errors:       make(map[uint32]error),
+		folderPath:           folderPath,
+		page:                 1,
+		fetchOptions:         cfg.Options.Fetch,
+		fetchBody:            cfg.Options.FetchBody,
+		fetchFlags:           cfg.Options.FetchFlags,
+		sequence:             cfg.Options.Sequence,
+		fetchOrder:           cfg.Options.FetchOrder,
+		dateFormat:           phpDateFormatToGo(cfg.DateFormat),
+		unescapedSearchDates: cfg.Options.UnescapedSearchDates,
+		softFail:             cfg.Options.SoftFail,
+		errors:               make(map[uint32]error),
 	}
 	if q.fetchOptions == 0 {
 		q.fetchOptions = FTPeek
@@ -153,11 +165,12 @@ func (q *WhereQuery) Where(criteria string, values ...string) *WhereQuery {
 	case critString:
 		q.clauses = append(q.clauses, searchClause{keyword: upper, kind: kind, arg1: arg1})
 	case critDate:
-		if strings.TrimSpace(arg1) == "" {
-			q.recordErr(fmt.Errorf("%w: %s requires a date", ErrMessageSearchValidation, upper))
+		formatted, err := parseSearchDate(arg1, q.dateFormat)
+		if err != nil {
+			q.recordErr(fmt.Errorf("%w: %s: %w", ErrMessageSearchValidation, upper, err))
 			return q
 		}
-		q.clauses = append(q.clauses, searchClause{keyword: upper, kind: kind, arg1: arg1})
+		q.clauses = append(q.clauses, searchClause{keyword: upper, kind: kind, arg1: formatted})
 	case critAtom:
 		if err := ValidateAtom(arg1); err != nil {
 			q.recordErr(fmt.Errorf("%w: %s: %w", ErrInvalidSearchCriteria, upper, err))
@@ -176,8 +189,40 @@ func (q *WhereQuery) Where(criteria string, values ...string) *WhereQuery {
 			return q
 		}
 		q.clauses = append(q.clauses, searchClause{keyword: upper, kind: kind, arg1: arg1, arg2: arg2})
+	case critUint64:
+		n, err := strconv.ParseUint(strings.TrimSpace(arg1), 10, 64)
+		if err != nil {
+			q.recordErr(fmt.Errorf("%w: %s requires an unsigned integer", ErrInvalidSearchCriteria, upper))
+			return q
+		}
+		q.clauses = append(q.clauses, searchClause{keyword: upper, kind: kind, arg1: strconv.FormatUint(n, 10)})
 	}
 	return q
+}
+
+func parseSearchDate(raw, targetLayout string) (string, error) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return "", fmt.Errorf("empty search date")
+	}
+	layouts := []string{
+		targetLayout,
+		"02-Jan-2006",
+		"2-Jan-2006",
+		"02 Jan 2006",
+		"2 Jan 2006",
+		"2006-01-02",
+		time.RFC3339,
+	}
+	for _, layout := range layouts {
+		if layout == "" {
+			continue
+		}
+		if t, err := time.Parse(layout, s); err == nil {
+			return t.Format(targetLayout), nil
+		}
+	}
+	return "", fmt.Errorf("invalid date %q", raw)
 }
 
 func validateHeaderFieldName(name string) error {
@@ -273,6 +318,16 @@ func (q *WhereQuery) Before(date time.Time) *WhereQuery {
 // On matches messages with internal date equal to date.
 func (q *WhereQuery) On(date time.Time) *WhereQuery {
 	return q.Where("ON", date.Format(q.dateFormat))
+}
+
+// Larger matches messages with an RFC822.SIZE strictly larger than bytes (RFC 3501 LARGER).
+func (q *WhereQuery) Larger(bytes uint64) *WhereQuery {
+	return q.Where("LARGER", strconv.FormatUint(bytes, 10))
+}
+
+// Smaller matches messages with an RFC822.SIZE strictly smaller than bytes (RFC 3501 SMALLER).
+func (q *WhereQuery) Smaller(bytes uint64) *WhereQuery {
+	return q.Where("SMALLER", strconv.FormatUint(bytes, 10))
 }
 
 // Header matches messages where header field name contains value (RFC 3501 HEADER).
@@ -411,6 +466,27 @@ func (q *WhereQuery) Limit(limit int, page ...int) *WhereQuery {
 	return q
 }
 
+// FetchOptions returns the configured FetchOption (FTPeek or FTUID).
+func (q *WhereQuery) FetchOptions() FetchOption { return q.fetchOptions }
+
+// FetchBody reports whether Get fetches message bodies.
+func (q *WhereQuery) FetchBody() bool { return q.fetchBody }
+
+// FetchFlags reports whether Get fetches message flags.
+func (q *WhereQuery) FetchFlags() bool { return q.fetchFlags }
+
+// FetchOrder returns the configured ascending or descending fetch order.
+func (q *WhereQuery) FetchOrder() FetchOrder { return q.fetchOrder }
+
+// LimitValue returns the configured page limit (0 when unlimited).
+func (q *WhereQuery) LimitValue() int { return q.limit }
+
+// PageValue returns the configured 1-based page number.
+func (q *WhereQuery) PageValue() int { return q.page }
+
+// Sequence returns the configured sequence mode (STUID or STMsgn).
+func (q *WhereQuery) Sequence() SequenceType { return q.sequence }
+
 // SetSoftFail ignores per-message parse errors during bulk Get and records them in Errors().
 func (q *WhereQuery) SetSoftFail(soft bool) *WhereQuery {
 	q.softFail = soft
@@ -448,7 +524,7 @@ func (q *WhereQuery) buildWireTokens() ([]wireToken, error) {
 		return []wireToken{{raw: "ALL"}}, nil
 	}
 
-	unescapedDates := q.client != nil && q.client.config.Options.UnescapedSearchDates
+	unescapedDates := q.unescapedSearchDates || (q.client != nil && q.client.config.Options.UnescapedSearchDates)
 	var tokens []wireToken
 	for _, cl := range q.clauses {
 		switch cl.kind {
@@ -467,6 +543,8 @@ func (q *WhereQuery) buildWireTokens() ([]wireToken, error) {
 			if err := ValidateSequenceSet(cl.arg1); err != nil {
 				return nil, err
 			}
+			tokens = append(tokens, wireToken{raw: cl.keyword}, wireToken{raw: cl.arg1})
+		case critUint64:
 			tokens = append(tokens, wireToken{raw: cl.keyword}, wireToken{raw: cl.arg1})
 		case critDate:
 			if unescapedDates && (cl.keyword == "SINCE" || cl.keyword == "BEFORE") {

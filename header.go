@@ -3,12 +3,85 @@ package imap
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	mailmime "github.com/bowerbird-si/laravel-go-mail-mime"
 )
+
+// Attribute wraps a named multi-value header or message attribute
+// (PHP equivalent: Webklex\PHPIMAP\Attribute).
+type Attribute struct {
+	Name   string
+	Values []string
+}
+
+// NewAttribute constructs an Attribute with optional initial values.
+func NewAttribute(name string, values ...string) *Attribute {
+	return &Attribute{
+		Name:   name,
+		Values: slices.Clone(values),
+	}
+}
+
+// Add appends one or more values to the attribute.
+func (a *Attribute) Add(values ...string) *Attribute {
+	if a == nil {
+		return nil
+	}
+	a.Values = append(a.Values, values...)
+	return a
+}
+
+// All returns a copy of all values stored on the attribute.
+func (a *Attribute) All() []string {
+	if a == nil {
+		return nil
+	}
+	return slices.Clone(a.Values)
+}
+
+// First returns the first value, or "" when empty.
+func (a *Attribute) First() string {
+	if a == nil || len(a.Values) == 0 {
+		return ""
+	}
+	return a.Values[0]
+}
+
+// Last returns the last value, or "" when empty.
+func (a *Attribute) Last() string {
+	if a == nil || len(a.Values) == 0 {
+		return ""
+	}
+	return a.Values[len(a.Values)-1]
+}
+
+// Count returns the number of values stored on the attribute.
+func (a *Attribute) Count() int {
+	if a == nil {
+		return 0
+	}
+	return len(a.Values)
+}
+
+// Contains reports whether value is present in the attribute values.
+func (a *Attribute) Contains(value string) bool {
+	if a == nil {
+		return false
+	}
+	return slices.Contains(a.Values, value)
+}
+
+// String formats all values joined by ", ".
+func (a *Attribute) String() string {
+	if a == nil || len(a.Values) == 0 {
+		return ""
+	}
+	return strings.Join(a.Values, ", ")
+}
 
 // Header holds parsed RFC 5322 message headers and attributes (PHP equivalent: Webklex\PHPIMAP\Header).
 type Header struct {
@@ -81,6 +154,12 @@ func (h *Header) Set(name, value string) {
 	}
 	key := normalizeHeaderKey(name)
 	h.Attributes[key] = append(h.Attributes[key], value)
+}
+
+// Attribute returns the named header wrapped as an *Attribute (empty when absent).
+func (h *Header) Attribute(name string) *Attribute {
+	key := normalizeHeaderKey(name)
+	return NewAttribute(key, h.Get(name)...)
 }
 
 func normalizeHeaderKey(name string) string {

@@ -102,3 +102,112 @@ func TestParseBodyStructureAndBounds(t *testing.T) {
 		t.Errorf("expected ErrBodyStructureDepthExceeded, got %v", err)
 	}
 }
+
+func TestResolveEncodingAlias(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		input, fallback, want string
+	}{
+		{"utf8", "UTF-8", "UTF-8"},
+		{"latin1", "UTF-8", "ISO-8859-1"},
+		{"cp1252", "UTF-8", "windows-1252"},
+		{"win-1252", "UTF-8", "UTF-8"},
+		{"iso88591", "UTF-8", "ISO-8859-1"},
+		{"us-ascii", "UTF-8", "us-ascii"},
+		{"gb2312", "UTF-8", "GB2312"},
+		{"utf-7-imap", "UTF-8", "UTF7-IMAP"},
+		{"", "UTF-8", "UTF-8"},
+		{"x-custom-unknown-999", "ISO-8859-1", "ISO-8859-1"},
+	}
+	for _, tc := range cases {
+		if got := imap.ResolveEncodingAlias(tc.input, tc.fallback); got != tc.want {
+			t.Errorf("ResolveEncodingAlias(%q, %q) = %q, want %q", tc.input, tc.fallback, got, tc.want)
+		}
+	}
+}
+
+func TestAttributeOperations(t *testing.T) {
+	t.Parallel()
+	attr := imap.NewAttribute("tags", "alpha", "beta")
+	attr.Add("gamma")
+	if attr.Count() != 3 || attr.First() != "alpha" || attr.Last() != "gamma" {
+		t.Fatalf("unexpected attribute state: %+v", attr)
+	}
+	if attr.String() != "alpha, beta, gamma" {
+		t.Errorf("String() = %q", attr.String())
+	}
+	if !attr.Contains("beta") || attr.Contains("delta") {
+		t.Errorf("unexpected Contains results")
+	}
+}
+
+func TestQueryConfigSizeAndDateValidation(t *testing.T) {
+	t.Parallel()
+	cfg := imap.DefaultConfig()
+	cfg.DateFormat = "d M Y"
+	q := imap.NewQueryWithConfig(cfg, "INBOX").Where("ON", "2026-12-15").Larger(1024).Smaller(65536)
+	raw, err := q.RawQuery()
+	if err != nil {
+		t.Fatalf("RawQuery: %v", err)
+	}
+	want := `ON "15 Dec 2026" LARGER 1024 SMALLER 65536`
+	if raw != want {
+		t.Errorf("RawQuery() = %q, want %q", raw, want)
+	}
+
+	cfgUnescaped := imap.DefaultConfig()
+	cfgUnescaped.Options.UnescapedSearchDates = true
+	q2 := imap.NewQueryWithConfig(cfgUnescaped, "INBOX").
+		Where("SINCE", "2026-12-01").
+		Where("BEFORE", "2026-12-31").
+		LeaveUnread().
+		SetFetchBody(false).
+		SetFetchFlags(true).
+		SetFetchOrderDesc().
+		Limit(25, 2)
+	raw2, err := q2.RawQuery()
+	if err != nil {
+		t.Fatalf("RawQuery unescaped: %v", err)
+	}
+	if raw2 != "SINCE 01-Dec-2026 BEFORE 31-Dec-2026" {
+		t.Errorf("RawQuery unescaped = %q", raw2)
+	}
+	if q2.FetchOptions() != imap.FTPeek || q2.FetchBody() || !q2.FetchFlags() || q2.FetchOrder() != imap.FetchOrderDesc || q2.LimitValue() != 25 || q2.PageValue() != 2 || q2.Sequence() != imap.STUID {
+		t.Errorf("unexpected query getters")
+	}
+
+	badDate := imap.NewQuery(nil, "INBOX").Where("SINCE", "not-a-valid-date-xyz")
+	if _, err := badDate.RawQuery(); !errors.Is(err, imap.ErrMessageSearchValidation) {
+		t.Errorf("invalid date error = %v, want ErrMessageSearchValidation", err)
+	}
+}
+
+func TestConfigAccountInheritance(t *testing.T) {
+	t.Parallel()
+	cfg := imap.DefaultConfig()
+	cfg.Accounts["support"] = imap.AccountConfig{
+		Host:     "mail.example.test",
+		Username: "support@example.test",
+	}
+	resolved, err := cfg.AccountConfig("support")
+	if err != nil {
+		t.Fatalf("AccountConfig(support): %v", err)
+	}
+	if resolved.Port != 993 || resolved.Encryption != imap.EncryptionSSL || resolved.RFC != "RFC822" || resolved.Timeout != imap.DefaultTimeout {
+		t.Errorf("unexpected inherited account: %+v", resolved)
+	}
+
+	isolated := imap.DefaultConfig()
+	isolated.DisableDefaultInherit = true
+	isolated.Accounts["isolated"] = imap.AccountConfig{
+		Host: "isolated.example.test",
+		Port: 1993,
+	}
+	resIso, err := isolated.AccountConfig("isolated")
+	if err != nil {
+		t.Fatalf("AccountConfig(isolated): %v", err)
+	}
+	if resIso.Port != 1993 || resIso.Host != "isolated.example.test" || resIso.Username != "" || resIso.Encryption != "" {
+		t.Errorf("isolated account unexpectedly inherited defaults: %+v", resIso)
+	}
+}

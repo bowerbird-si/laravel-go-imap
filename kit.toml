@@ -30,7 +30,7 @@ why = "MIME email parser used for header, body, and attachment decoding"
 [ci]
 services = []                   # postgres, redis, mysql: started by `kit ci` in CI
 run_examples = []               # examples to run, not just build
-# test_386_exclude = ["./laravelimap/..."]  # uncomment when laravelimap adapter is added
+test_386_exclude = ["./laravelimap/..."]  # go.laravel.com@v0.3.0/pagination overflows 32-bit int
 
 [ci.env]
 # TEST_DATABASE_URL = "{postgres_url}"

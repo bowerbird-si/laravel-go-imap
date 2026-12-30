@@ -101,7 +101,7 @@ func NewQuery(client *Client, folderPath string, extensions ...string) *WhereQue
 // and unescaped-search-date formatting).
 func NewQueryWithConfig(cfg Config, folderPath string, extensions ...string) *WhereQuery {
 	q := &WhereQuery{
-		folderPath:           folderPath,
+		folderPath:           EncodeUTF7IMAP(folderPath),
 		page:                 1,
 		fetchOptions:         cfg.Options.Fetch,
 		fetchBody:            cfg.Options.FetchBody,
@@ -728,6 +728,7 @@ func (q *WhereQuery) fetchIDs(ctx context.Context, ids []uint32, total int) (*Me
 			}
 			return nil, fmt.Errorf("%w: message %d: %w", ErrGetMessagesFailed, id, parseErr)
 		}
+		msg.origin = res.origin
 		msg.UID = res.UID
 		msg.Msgn = res.SeqNum
 		msg.MsgList = msglist

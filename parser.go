@@ -717,6 +717,27 @@ func (w *wireReader) searchLine() (*parsedLine, error) {
 			return nil, ErrResponse
 		}
 		switch {
+		case b == '(' && id == 0:
+			var suffix []byte
+			for len(suffix) < 32 && w.remaining > 0 {
+				next, err := w.br.ReadByte()
+				if err != nil {
+					return nil, err
+				}
+				w.remaining--
+				if next == '\n' {
+					v := strings.TrimSpace(strings.ToUpper(string(suffix)))
+					if !strings.HasPrefix(v, "MODSEQ ") || !strings.HasSuffix(v, ")") {
+						return nil, ErrResponse
+					}
+					if _, err := strconv.ParseUint(v[7:len(v)-1], 10, 64); err != nil {
+						return nil, ErrResponse
+					}
+					return line, nil
+				}
+				suffix = append(suffix, next)
+			}
+			return nil, ErrResponse
 		case b >= '0' && b <= '9':
 			id = id*10 + uint64(b-'0')
 			if id > 1<<32-1 {

@@ -40,6 +40,7 @@ type mockFolder struct {
 }
 
 type mockIMAPServer struct {
+	idleReady    chan struct{}
 	t            *testing.T
 	ln           net.Listener
 	tlsCfg       *tls.Config
@@ -112,7 +113,7 @@ func startMockIMAPServer(t *testing.T, implicitTLS bool) *mockIMAPServer {
 		t.Fatalf("listen: %v", err)
 	}
 
-	s := &mockIMAPServer{
+	s := &mockIMAPServer{idleReady: make(chan struct{}, 1),
 		t:           t,
 		ln:          ln,
 		tlsCfg:      tlsCfg,
@@ -521,6 +522,10 @@ func (s *mockIMAPServer) serveConn(conn net.Conn) {
 		case "SEARCH", "FETCH", "STORE", "COPY", "MOVE":
 			s.handleMailboxCmd(tag, upperCmd, args, false, selected, writeLine)
 		case "IDLE":
+			select {
+			case s.idleReady <- struct{}{}:
+			default:
+			}
 			writeLine("+ idling")
 			doneCh := make(chan struct{})
 			var wg sync.WaitGroup

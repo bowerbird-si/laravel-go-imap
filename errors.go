@@ -8,6 +8,9 @@ import (
 // Sentinel errors returned by the imap package. Callers should inspect errors
 // with [errors.Is] and [errors.As].
 var (
+	// ErrMailboxChanged means the fetched identity no longer matches the selected mailbox.
+	ErrMailboxChanged = errors.New("imap: mailbox changed")
+
 	// ErrConnectionFailed indicates that opening, upgrading, or maintaining the IMAP connection failed
 	// (PHP equivalent: ConnectionFailedException).
 	ErrConnectionFailed = errors.New("imap: connection failed")

@@ -70,23 +70,25 @@ type IdleEvent struct {
 
 // Protocol implements an RFC 3501 IMAP4rev1 wire session over TCP, implicit TLS, or STARTTLS.
 type Protocol struct {
-	prefix       string
-	selected     string
-	mu           sync.Mutex
-	conn         net.Conn
-	wr           *wireReader
-	bw           *bufio.Writer
-	tagSeq       uint64
-	encrypted    bool
-	closed       bool
-	account      AccountConfig
-	security     SecurityOptions
-	limits       Limits
-	debug        bool
-	debugFunc    func(direction, line string)
-	uidCacheOn   bool
-	uidCache     map[uint32]uint32 // msgn -> uid
-	capabilities []string
+	prefix            string
+	selected          string
+	validity          uint32
+	authenticatedCaps bool
+	mu                sync.Mutex
+	conn              net.Conn
+	wr                *wireReader
+	bw                *bufio.Writer
+	tagSeq            uint64
+	encrypted         bool
+	closed            bool
+	account           AccountConfig
+	security          SecurityOptions
+	limits            Limits
+	debug             bool
+	debugFunc         func(direction, line string)
+	uidCacheOn        bool
+	uidCache          map[uint32]uint32 // msgn -> uid
+	capabilities      []string
 }
 
 // NewProtocol constructs a disconnected Protocol configured with acct, sec, lim, and opts.
@@ -316,6 +318,7 @@ func (p *Protocol) Close() error {
 
 func (p *Protocol) closeLocked() error {
 	p.selected = ""
+	p.validity = 0
 	p.closed = true
 	p.encrypted = false
 	p.uidCache = make(map[uint32]uint32)
@@ -336,6 +339,9 @@ func (p *Protocol) writeCommandLocked(ctx context.Context, command string, token
 		return "", ErrClosed
 	}
 	if ctx != nil {
+		if o, ok := ctx.Value(originKey{}).(messageOrigin); ok && (o.path != p.selected || o.validity != p.validity || (o.session != p.prefix && (o.validity == 0 || o.sequence == STMsgn))) {
+			return "", ErrMailboxChanged
+		}
 		if path, _ := ctx.Value(mailboxKey{}).(string); path != "" && p.selected != path {
 			return "", ErrClosed
 		}
@@ -433,7 +439,15 @@ func (p *Protocol) roundTripLocked(ctx context.Context, command string, tokens [
 			}
 			return untagged, err
 		}
+		if ctx != nil && pl.status == "OK" && (pl.isUntag || pl.tag == tag) {
+			if a, ok := ctx.Value(assignmentKey{}).(*assignment); ok {
+				a.record(command, pl.code)
+			}
+		}
 		if pl.isUntag {
+			if command == "LOGIN" {
+				p.extractCapabilitiesFromCode(pl.raw)
+			}
 			if pl.isStatus && pl.status == "BYE" && !allowBye {
 				return untagged, &ServerError{Command: command, Status: "BYE", Code: pl.code, Message: pl.text}
 			}
@@ -468,6 +482,7 @@ func (p *Protocol) extractCapabilitiesFromCode(code string) {
 	fields := strings.Fields(code)
 	if len(fields) > 1 && strings.EqualFold(fields[0], "CAPABILITY") {
 		p.capabilities = append([]string(nil), fields[1:]...)
+		p.authenticatedCaps = true
 	}
 }
 
@@ -488,6 +503,8 @@ func (p *Protocol) Login(ctx context.Context, username, password string) error {
 	if err != nil {
 		return fmt.Errorf("%w: password: %w", ErrAuthFailed, err)
 	}
+	p.capabilities = nil
+	p.authenticatedCaps = false
 	if _, err := p.roundTripLocked(ctx, "LOGIN", []wireToken{userTok, passTok}, false, true, false); err != nil {
 		return authError(err)
 	}
@@ -523,6 +540,8 @@ func (p *Protocol) AuthenticateXOAuth2(ctx context.Context, username, token stri
 			p.closeLocked()
 		}
 	}()
+	p.capabilities = nil
+	p.authenticatedCaps = false
 	tag, err := p.writeCommandLocked(ctx, "AUTHENTICATE", []wireToken{{raw: "XOAUTH2"}, {raw: payload}}, true)
 	if err != nil {
 		return authError(err)
@@ -532,6 +551,10 @@ func (p *Protocol) AuthenticateXOAuth2(ctx context.Context, username, token stri
 		pl, err := p.wr.readResponseLine(false)
 		if err != nil {
 			return authError(err)
+		}
+		p.extractCapabilitiesFromCode(pl.code)
+		if pl.isUntag {
+			p.extractCapabilitiesFromCode(pl.raw)
 		}
 		if pl.isCont {
 			// Acknowledge XOAUTH2 error challenge with an empty line per RFC 7628 / Google XOAUTH2 spec.
@@ -593,6 +616,7 @@ func (p *Protocol) capabilitiesLocked(ctx context.Context) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	p.authenticatedCaps = true
 	var caps []string
 	for _, pl := range untagged {
 		if len(pl.tokens) > 0 && pl.tokens[0].isAtom("CAPABILITY") {
@@ -626,6 +650,7 @@ func (p *Protocol) Examine(ctx context.Context, mailbox string) (*SelectStatus, 
 
 func (p *Protocol) selectOrExamineLocked(ctx context.Context, cmd, mailbox string) (*SelectStatus, error) {
 	p.selected = ""
+	p.validity = 0
 	p.uidCache = make(map[uint32]uint32)
 	tok, err := EncodeString(mailbox)
 	if err != nil {
@@ -690,6 +715,9 @@ func (p *Protocol) selectOrExamineLocked(ctx context.Context, cmd, mailbox strin
 				}
 			}
 		}
+	}
+	if cmd == "SELECT" {
+		p.validity = st.UIDValidity
 	}
 	return st, nil
 }
@@ -949,6 +977,7 @@ func (p *Protocol) Search(ctx context.Context, criteria []wireToken, seq Sequenc
 
 // FetchItemResult holds parsed data items for a single fetched message.
 type FetchItemResult struct {
+	origin        messageOrigin
 	SeqNum        uint32
 	UID           uint32
 	Flags         []string
@@ -1066,6 +1095,7 @@ func (p *Protocol) fetchLocked(ctx context.Context, sequenceSet string, items []
 		if res.UID != 0 && p.uidCacheOn {
 			p.uidCache[res.SeqNum] = res.UID
 		}
+		res.origin = messageOrigin{p.selected, p.prefix, p.validity, res.UID, res.SeqNum, seq}
 		key := res.SeqNum
 		if seq == STUID {
 			if res.UID == 0 {
@@ -1446,15 +1476,19 @@ func (p *Protocol) copyLocked(ctx context.Context, sequenceSet, destMailbox stri
 // Move moves messages in sequenceSet to destMailbox using RFC 6851 MOVE, falling back
 // to COPY and STORE +FLAGS.SILENT (\Deleted). UID moves use UID EXPUNGE with UIDPLUS.
 func (p *Protocol) Move(ctx context.Context, sequenceSet, destMailbox string, seq SequenceType) error {
+	_, err := p.moveResult(ctx, sequenceSet, destMailbox, seq)
+	return err
+}
+func (p *Protocol) moveResult(ctx context.Context, sequenceSet, destMailbox string, seq SequenceType) (Removal, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
 	if err := ValidateSequenceSet(sequenceSet); err != nil {
-		return err
+		return "", err
 	}
 	destTok, err := EncodeString(destMailbox)
 	if err != nil {
-		return err
+		return "", err
 	}
 	cmd := "MOVE"
 	if seq == STUID {
@@ -1463,24 +1497,24 @@ func (p *Protocol) Move(ctx context.Context, sequenceSet, destMailbox string, se
 	_, err = p.roundTripLocked(ctx, cmd, []wireToken{{raw: sequenceSet}, destTok}, false, false, false)
 	if err == nil {
 		p.uidCache = make(map[uint32]uint32)
-		return nil
+		return Removed, nil
 	}
 	var se *ServerError
 	if !errors.As(err, &se) || (se.Status != "BAD" && se.Status != "NO") {
-		return err
+		return "", err
 	}
 	// RFC 4315 fallback when MOVE is unsupported.
 	if err := p.copyLocked(ctx, sequenceSet, destMailbox, seq); err != nil {
-		return err
+		return "", err
 	}
 	if _, err := p.storeLocked(ctx, sequenceSet, []string{`\Deleted`}, "+", true, seq); err != nil {
-		return err
+		return "", err
 	}
 	p.uidCache = make(map[uint32]uint32)
 	if seq == STUID {
 		return p.expungeUIDLocked(ctx, sequenceSet)
 	}
-	return nil
+	return Flagged, nil
 }
 
 // ID exchanges RFC 2971 client/server identification key-value pairs.
@@ -1620,7 +1654,8 @@ func (p *Protocol) Idle(ctx context.Context, timeout time.Duration, onEvent func
 		startCleanup()
 		return err
 	}
-	// Read until "+ " continuation (ignoring any interleaved untagged lines).
+	// Deliver interleaved updates once IDLE is acknowledged.
+	var pending []*parsedLine
 	for {
 		pl, err := p.wr.readResponseLine(false)
 		if err != nil {
@@ -1629,6 +1664,9 @@ func (p *Protocol) Idle(ctx context.Context, timeout time.Duration, onEvent func
 		}
 		if pl.isCont {
 			break
+		}
+		if pl.isUntag {
+			pending = append(pending, pl)
 		}
 		if pl.isTagged {
 			if pl.tag != tag {
@@ -1652,7 +1690,13 @@ func (p *Protocol) Idle(ctx context.Context, timeout time.Duration, onEvent func
 	var loopErr error
 	timedOut := false
 	for {
-		pl, err := p.wr.readResponseLine(false)
+		var pl *parsedLine
+		if len(pending) > 0 {
+			pl = pending[0]
+			pending = pending[1:]
+		} else {
+			pl, err = p.wr.readResponseLine(false)
+		}
 		if err != nil {
 			if ctx.Err() != nil {
 				loopErr = ctx.Err()
@@ -1768,15 +1812,23 @@ func (p *Protocol) finish(err error) {
 	}
 	p.closeLocked()
 }
-func (p *Protocol) expungeUIDLocked(ctx context.Context, set string) error {
+func (p *Protocol) expungeUIDLocked(ctx context.Context, set string) (Removal, error) {
+	if !p.authenticatedCaps {
+		if _, err := p.capabilitiesLocked(ctx); err != nil {
+			return "", err
+		}
+	}
 	for _, capability := range p.capabilities {
 		if strings.EqualFold(capability, "UIDPLUS") {
 			_, err := p.roundTripLocked(ctx, "UID EXPUNGE", []wireToken{{raw: set}}, false, false, false)
 			p.uidCache = make(map[uint32]uint32)
-			return err
+			if err != nil {
+				return "", err
+			}
+			return Removed, nil
 		}
 	}
-	return nil
+	return Flagged, nil
 }
 func (p *Protocol) mailbox() (string, bool) {
 	p.mu.Lock()

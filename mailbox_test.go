@@ -3,6 +3,7 @@ package imap_test
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	imap "github.com/bowerbird-si/laravel-go-imap"
 )
@@ -94,6 +96,14 @@ func (s *srv) serve(c net.Conn) {
 		s.log = append(s.log, sel+"| "+rest)
 		hook := s.hook
 		s.mu.Unlock()
+		if cmd == "APPEND" {
+			fmt.Fprint(c, "+ ready\r\n")
+			if _, err := r.ReadString('\n'); err != nil {
+				return
+			}
+			fmt.Fprintf(c, "%s OK [APPENDUID 45 12] appended\r\n", tag)
+			continue
+		}
 		if hook != nil && hook(c, tag, cmd, args) {
 			continue
 		}
@@ -478,9 +488,6 @@ func TestMailboxTransfer(t *testing.T) {
 		return true
 	}
 	c := s.client(t)
-	if _, err := c.Capabilities(bg); err != nil {
-		t.Fatal(err)
-	}
 	m, err := imap.NewQuery(c, "A").LeaveUnread().GetMessageByUID(bg, 1)
 	if err != nil {
 		t.Fatal(err)
@@ -492,5 +499,249 @@ func TestMailboxTransfer(t *testing.T) {
 	defer s.mu.Unlock()
 	if len(s.boxes["A"]) != 1 || s.boxes["A"][0].uid != 2 || len(s.boxes["Archive"]) != 1 {
 		t.Fatal("unexpected mailbox transfer")
+	}
+}
+
+func TestMailboxGeneration(t *testing.T) {
+	for _, mode := range []string{"changed", "absent", "number", "same"} {
+		t.Run(mode, func(t *testing.T) {
+			s := start(t)
+			s.boxes["A"] = []*msg{{5, "", "one", "x"}}
+			epoch := 1
+			s.hook = func(c net.Conn, tag, cmd, args string) bool {
+				if cmd != "SELECT" || mode == "absent" {
+					return false
+				}
+				s.mu.Lock()
+				v := epoch
+				s.mu.Unlock()
+				fmt.Fprintf(c, "* OK [UIDVALIDITY %d] selected\r\n", v)
+				return false
+			}
+			c := s.client(t)
+			q := imap.NewQuery(c, "A").LeaveUnread()
+			var m *imap.Message
+			var err error
+			if mode == "number" {
+				m, err = q.GetMessageByMsgn(bg, 1)
+			} else {
+				m, err = q.GetMessageByUID(bg, 5)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			s.mu.Lock()
+			if mode == "changed" {
+				epoch++
+			}
+			s.mu.Unlock()
+			c.Protocol().Close()
+			result, err := m.DeleteWithResult(bg, true, "", false)
+			if mode == "same" {
+				if err != nil || result != imap.Flagged {
+					t.Fatalf("%v %v", result, err)
+				}
+				return
+			}
+			if !errors.Is(err, imap.ErrMailboxChanged) {
+				t.Fatalf("expected mailbox change, got %v", err)
+			}
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			if strings.Contains(strings.Join(s.log, " "), "STORE") {
+				t.Fatal("unexpected flag change")
+			}
+		})
+	}
+}
+
+func TestMailboxUpdates(t *testing.T) {
+	s := start(t)
+	s.boxes["A"] = []*msg{{1, "", "first", "x"}}
+	s.hook = func(c net.Conn, tag, cmd, args string) bool {
+		if cmd != "IDLE" {
+			return false
+		}
+		s.mu.Lock()
+		for i := 2; i <= 4; i++ {
+			s.boxes["A"] = append(s.boxes["A"], &msg{uid: i, subject: fmt.Sprint(i)})
+		}
+		s.mu.Unlock()
+		fmt.Fprint(c, "+ ready\r\n* 1 EXISTS\r\n* 1 EXISTS\r\n* 4 EXISTS\r\n")
+		return true
+	}
+	c := s.client(t)
+	f, err := c.GetFolderByPath(bg, "A")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	err = f.Idle(bg, func(m *imap.Message) error { got = append(got, m.Subject()); return nil }, imap.WithIdleTimeout(300*time.Millisecond))
+	if !errors.Is(err, imap.ErrIdleTimeout) || strings.Join(got, ",") != "2,3,4" {
+		t.Fatalf("updates %v %v", got, err)
+	}
+}
+
+func TestSearchMetadata(t *testing.T) {
+	s := start(t)
+	s.boxes["A"] = nil
+	s.hook = func(c net.Conn, tag, cmd, args string) bool {
+		if cmd != "SEARCH" {
+			return false
+		}
+		fmt.Fprintf(c, "* SEARCH 7 8 (MODSEQ 51)\r\n%s OK\r\n", tag)
+		return true
+	}
+	c := s.client(t)
+	ids, err := imap.NewQuery(c, "A").All().Search(bg)
+	if err != nil || fmt.Sprint(ids) != "[7 8]" {
+		t.Fatalf("ids %v %v", ids, err)
+	}
+}
+
+func TestTextCharsets(t *testing.T) {
+	for _, cs := range []string{"utf-8", "UTF8", "us-ascii"} {
+		m, err := imap.ParseMessageString("Content-Type: text/plain; charset=" + cs + "\r\nContent-Transfer-Encoding: 8bit\r\n\r\na\xe2\x82b\x80\x80")
+		if err != nil || m.TextBody() != "a�b��" {
+			t.Fatalf("%s %q %v", cs, m.TextBody(), err)
+		}
+	}
+}
+
+func TestTrashOrder(t *testing.T) {
+	s := start(t)
+	s.boxes["A"] = []*msg{{1, "", "first", "x"}}
+	s.hook = func(c net.Conn, tag, cmd, args string) bool {
+		if cmd != "COPY" {
+			return false
+		}
+		fmt.Fprintf(c, "%s NO unavailable\r\n", tag)
+		return true
+	}
+	c := s.client(t, func(cfg *imap.Config) { cfg.Options.CommonFolders.Trash = "" })
+	m, err := imap.NewQuery(c, "A").LeaveUnread().GetMessageByUID(bg, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, dest := range []string{"", "Entwürfe & Co"} {
+		if err := m.Delete(bg, true, dest, true); err == nil {
+			t.Fatal("expected destination error")
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	log := strings.Join(s.log, " ")
+	if strings.Contains(log, "STORE") || !strings.Contains(log, "Entw&APw-rfe &- Co") {
+		t.Fatal(log)
+	}
+}
+
+func TestDestinationIdentity(t *testing.T) {
+	for _, assigned := range []bool{false, true} {
+		s := start(t)
+		s.hook = func(c net.Conn, tag, cmd, args string) bool {
+			switch cmd {
+			case "SELECT", "EXAMINE":
+				fmt.Fprintf(c, "* OK [UIDVALIDITY 45] selected\r\n* OK [UIDNEXT 8] next\r\n%s OK\r\n", tag)
+			case "FETCH":
+				uid, _, _ := strings.Cut(args, " ")
+				mid := "first"
+				if uid == "8" {
+					mid = "second"
+				}
+				h := "Message-ID: <" + mid + "@example.org>\r\n\r\n"
+				fmt.Fprintf(c, "* 1 FETCH (UID %s BODY[HEADER] {%d}\r\n%s BODY[TEXT] {1}\r\nx)\r\n%s OK\r\n", uid, len(h), h, tag)
+			case "COPY":
+				if assigned {
+					fmt.Fprintf(c, "%s OK [COPYUID 45 7 9] copied\r\n", tag)
+				} else {
+					fmt.Fprintf(c, "%s OK copied\r\n", tag)
+				}
+			default:
+				return false
+			}
+			return true
+		}
+		c := s.client(t)
+		m, err := imap.NewQuery(c, "A").LeaveUnread().GetMessageByUID(bg, 7)
+		if err != nil {
+			t.Fatal(err)
+		}
+		copied, err := m.CopyAndFetch(bg, "Entwürfe")
+		if err != nil || (assigned && (copied == nil || copied.UID != 9)) || (!assigned && copied != nil) {
+			t.Fatalf("assigned %v: %v", assigned, err)
+		}
+	}
+}
+
+func TestLoginOptions(t *testing.T) {
+	for _, response := range []string{"* CAPABILITY IMAP4rev1 UIDPLUS\r\n", "* OK [CAPABILITY IMAP4rev1 UIDPLUS] options\r\n"} {
+		s := start(t)
+		s.boxes["A"] = []*msg{{1, "", "first", "body"}}
+		s.hook = func(c net.Conn, tag, cmd, args string) bool {
+			if cmd != "LOGIN" {
+				return false
+			}
+			fmt.Fprintf(c, "%s%s OK login\r\n", response, tag)
+			return true
+		}
+		c := s.client(t)
+		m, err := imap.NewQuery(c, "A").LeaveUnread().GetMessageByUID(bg, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		result, err := m.DeleteWithResult(bg, true, "", false)
+		if err != nil || result != imap.Removed {
+			t.Fatalf("%v %v", result, err)
+		}
+		s.mu.Lock()
+		log := strings.Join(s.log, " ")
+		s.mu.Unlock()
+		if strings.Contains(log, "| CAPABILITY") {
+			t.Fatal("extra request")
+		}
+	}
+}
+
+func TestFolderCommands(t *testing.T) {
+	s := start(t)
+	const name = "Entwürfe & Co"
+	const wire = "Entw&APw-rfe &- Co"
+	s.boxes[wire] = nil
+	s.hook = func(c net.Conn, tag, cmd, args string) bool {
+		if cmd != "STATUS" {
+			return false
+		}
+		fmt.Fprintf(c, "* STATUS \"%s\" (MESSAGES 0)\r\n%s OK\r\n", wire, tag)
+		return true
+	}
+	c := s.client(t)
+	f, err := c.GetFolderByPath(bg, name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Select(bg); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.FolderStatus(bg); err != nil {
+		t.Fatal(err)
+	}
+	uid, err := f.AppendWithUID(bg, []byte("mail"), nil, nil)
+	if err != nil || uid == nil || uid.UID != 12 || uid.UIDValidity != 45 {
+		t.Fatalf("%v %v", uid, err)
+	}
+	if err := f.Rename(bg, "A & B", false); err != nil {
+		t.Fatal(err)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	log := strings.Join(s.log, " ")
+	for _, cmd := range []string{"SELECT", "STATUS", "APPEND", "RENAME"} {
+		if !strings.Contains(log, cmd+" \""+wire+"\"") {
+			t.Fatal(log)
+		}
+	}
+	if !strings.Contains(log, "A &- B") {
+		t.Fatal(log)
 	}
 }

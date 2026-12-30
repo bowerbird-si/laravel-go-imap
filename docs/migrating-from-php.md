@@ -118,3 +118,24 @@ Explicit EXPUNGE removes **all** messages marked for deletion in the mailbox.
   candidates. Query individual headers to continue a larger conversation.
 - Attachment names lose leading dots, trailing dots and spaces, and directional
   controls. Reserved device names receive a prefix. Use a directory you control.
+
+## Working with fetched messages
+
+Use decoded UTF-8 folder names with the client. The protocol works with modified
+UTF-7. Pass a folder's `FullName` to client operations.
+
+A fetched message belongs to its folder and UIDVALIDITY generation. After a
+reconnect, fetch it again if the server omitted UIDVALIDITY. Also fetch
+sequence-number messages again. Check for `ErrMailboxChanged` with `errors.Is`.
+
+Use `DeleteWithResult` or `MoveWithResult` to distinguish `Flagged` from
+`Removed`. `CopyAndFetch` and `MoveAndFetch` return a destination message when
+its identity is confirmed. `AppendWithUID` returns the APPENDUID assignment.
+A move to trash requires a destination. The fallback copies before marking the
+source. When COPYUID is unavailable, the client only returns a UIDNEXT candidate
+with a matching, nonempty Message-ID. An absent destination result alone is no
+reason to repeat the write.
+
+IDLE delivers each new message in a count increase once. Announced messages
+can finish processing after the listening deadline. SEARCH returns the IDs
+and skips the optional MODSEQ suffix.

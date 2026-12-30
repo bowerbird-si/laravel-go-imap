@@ -55,4 +55,4 @@ MIME parsing delegates to [`laravel-go-mail-mime`](https://oss.bowerbird.si/go-m
 
 ## Watching a mailbox with IDLE
 
-`folder.Idle(ctx, callback, imap.WithIdleTimeout(5*time.Minute))` verifies the server's `IDLE` capability, opens a dedicated cloned connection, invokes `callback(msg)` on each `* N EXISTS` notification, sends `DONE` cleanly when `ctx` is canceled or the timeout expires, and returns `ErrIdleTimeout` on timeout or `ErrNotSupportedCapability` when the server does not advertise `IDLE`.
+`folder.Idle(ctx, callback, imap.WithIdleTimeout(5*time.Minute))` verifies the server's `IDLE` capability, opens a dedicated cloned connection, invokes `callback(msg)` for each newly announced message, sends `DONE` cleanly when `ctx` is canceled or the timeout expires, and returns `ErrIdleTimeout` on timeout or `ErrNotSupportedCapability` when the server does not advertise `IDLE`.

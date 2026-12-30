@@ -203,7 +203,7 @@ func (c *Client) ensureFolderOpen(ctx context.Context, path string) error {
 	if c.ActiveFolder() == path {
 		return nil
 	}
-	_, err := c.OpenFolder(ctx, path, false)
+	_, err := c.openWire(ctx, path, false)
 	return err
 }
 
@@ -217,6 +217,9 @@ func (c *Client) Capabilities(ctx context.Context) ([]string, error) {
 
 // OpenFolder selects a mailbox for read-write access (PHP equivalent: Client::openFolder()).
 func (c *Client) OpenFolder(ctx context.Context, path string, forceSelect bool) (*SelectStatus, error) {
+	return c.openWire(ctx, EncodeUTF7IMAP(path), forceSelect)
+}
+func (c *Client) openWire(ctx context.Context, path string, forceSelect bool) (*SelectStatus, error) {
 	if err := c.CheckConnection(ctx); err != nil {
 		return nil, err
 	}
@@ -238,19 +241,19 @@ func (c *Client) CheckFolder(ctx context.Context, path string) (*SelectStatus, e
 		return nil, err
 	}
 	c.SetActiveFolder("")
-	return c.session().Examine(ctx, path)
+	return c.session().Examine(ctx, EncodeUTF7IMAP(path))
 }
 
 // GetFolders lists folders either hierarchically or flat (PHP equivalent: Client::getFolders()).
 func (c *Client) GetFolders(ctx context.Context, hierarchical bool, parent string, softFail bool) ([]*Folder, error) {
 	remaining := c.config.Limits.withDefaults().MaxResponseLines
-	return c.listFolders(ctx, hierarchical, parent, softFail, false, 0, &remaining)
+	return c.listFolders(ctx, hierarchical, EncodeUTF7IMAP(parent), softFail, false, 0, &remaining)
 }
 
 // GetFoldersWithStatus lists folders and loads EXAMINE status on each (PHP equivalent: Client::getFoldersWithStatus()).
 func (c *Client) GetFoldersWithStatus(ctx context.Context, hierarchical bool, parent string, softFail bool) ([]*Folder, error) {
 	remaining := c.config.Limits.withDefaults().MaxResponseLines
-	return c.listFolders(ctx, hierarchical, parent, softFail, true, 0, &remaining)
+	return c.listFolders(ctx, hierarchical, EncodeUTF7IMAP(parent), softFail, true, 0, &remaining)
 }
 
 func (c *Client) listFolders(ctx context.Context, hierarchical bool, parent string, softFail, withStatus bool, depth int, remaining *int) ([]*Folder, error) {
@@ -325,7 +328,7 @@ func (c *Client) GetFolderByName(ctx context.Context, name string) (*Folder, err
 	return nil, fmt.Errorf("%w: %q", ErrFolderNotFound, name)
 }
 
-// GetFolderByPath finds a folder by its path (converting UTF-8 to modified UTF-7 unless already wire-encoded)
+// GetFolderByPath finds a folder by its path (converting UTF-8 to modified UTF-7 once)
 // (PHP equivalent: Client::getFolderByPath()).
 func (c *Client) GetFolderByPath(ctx context.Context, path string) (*Folder, error) {
 	folders, err := c.GetFolders(ctx, false, "", false)
@@ -334,7 +337,7 @@ func (c *Client) GetFolderByPath(ctx context.Context, path string) (*Folder, err
 	}
 	wirePath := EncodeUTF7IMAP(path)
 	for _, f := range folders {
-		if f.Path == wirePath || f.Path == path || f.FullName == path {
+		if f.Path == wirePath || f.FullName == path {
 			return f, nil
 		}
 	}
@@ -353,7 +356,7 @@ func (c *Client) CreateFolder(ctx context.Context, path string, expunge bool) (*
 	if expunge {
 		_ = c.Expunge(ctx)
 	}
-	f, err := c.GetFolderByPath(ctx, wirePath)
+	f, err := c.GetFolderByPath(ctx, path)
 	if err != nil {
 		f = newFolder(c, wirePath, c.config.Options.Delimiter, nil)
 	}
@@ -410,7 +413,7 @@ func (c *Client) GetQuotaRoot(ctx context.Context, mailbox string) (*Quota, erro
 	if err := c.CheckConnection(ctx); err != nil {
 		return nil, err
 	}
-	return c.session().GetQuotaRoot(ctx, mailbox)
+	return c.session().GetQuotaRoot(ctx, EncodeUTF7IMAP(mailbox))
 }
 
 type mailboxKey struct{}

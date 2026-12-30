@@ -268,8 +268,20 @@ func TestFolderIdleReceivesNewMessage(t *testing.T) {
 	}
 
 	stopSentinel := errors.New("stop idle")
+	srv.mu.Lock()
+	box := srv.folders["INBOX"]
+	arrival := box.messages[1]
+	box.messages = box.messages[:1]
+	srv.mu.Unlock()
 	go func() {
-		time.Sleep(50 * time.Millisecond)
+		select {
+		case <-srv.idleReady:
+		case <-time.After(3 * time.Second):
+			return
+		}
+		srv.mu.Lock()
+		box.messages = append(box.messages, arrival)
+		srv.mu.Unlock()
 		srv.idleNotify <- 2
 	}()
 

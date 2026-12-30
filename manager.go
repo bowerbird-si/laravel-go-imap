@@ -34,6 +34,7 @@ func (m *ClientManager) Config() Config {
 	return m.config.Clone()
 }
 
+// Call Disconnect when finished with the returned client.
 // Account returns a separate Client for account name (or DefaultAccount when name == "")
 // (PHP equivalent: ClientManager::account($name)).
 func (m *ClientManager) Account(name string) (*Client, error) {

@@ -93,7 +93,7 @@ func (f *Folder) Query(extensions ...string) *WhereQuery {
 	if len(exts) == 0 && f.client != nil {
 		exts = f.client.account.Extensions
 	}
-	return NewQuery(f.client, f.Path, exts...)
+	return NewQuery(f.client, f.FullName, exts...)
 }
 
 // Search is an alias for Query (PHP equivalent: Folder::search()).
@@ -111,7 +111,7 @@ func (f *Folder) Select(ctx context.Context) (*SelectStatus, error) {
 	if f == nil || f.client == nil {
 		return nil, ErrClosed
 	}
-	st, err := f.client.OpenFolder(ctx, f.Path, true)
+	st, err := f.client.OpenFolder(ctx, f.FullName, true)
 	if err != nil {
 		return nil, err
 	}
@@ -124,7 +124,7 @@ func (f *Folder) Examine(ctx context.Context) (*SelectStatus, error) {
 	if f == nil || f.client == nil {
 		return nil, ErrClosed
 	}
-	st, err := f.client.CheckFolder(ctx, f.Path)
+	st, err := f.client.CheckFolder(ctx, f.FullName)
 	if err != nil {
 		return nil, err
 	}
@@ -337,25 +337,33 @@ func (f *Folder) Idle(ctx context.Context, callback func(*Message) error, opts .
 	}
 	defer func() { _ = idleClient.Disconnect(context.Background()) }()
 
-	if _, err := idleClient.OpenFolder(ctx, f.Path, true); err != nil {
+	st, err := idleClient.OpenFolder(ctx, f.FullName, true)
+	if err != nil {
 		return err
 	}
-
+	count := uint32(st.Exists)
 	return idleClient.session().Idle(ctx, cfg.timeout, func(ev IdleEvent) (bool, error) {
-		if ev.Kind != "EXISTS" || ev.Number == 0 {
+		if ev.Kind == "EXPUNGE" && count > 0 {
+			count--
 			return true, nil
 		}
-		if _, err := f.client.OpenFolder(ctx, f.Path, true); err != nil {
+		if ev.Kind != "EXISTS" || ev.Number <= count {
+			return true, nil
+		}
+		if _, err := f.client.OpenFolder(ctx, f.FullName, true); err != nil {
 			return false, err
 		}
-		msg, err := f.Query().GetMessageByMsgn(ctx, ev.Number)
-		if err != nil {
-			return false, err
-		}
-		f.client.emit(Event{Kind: EventMessageNew, Message: msg})
-		if callback != nil {
-			if err := callback(msg); err != nil {
+		for count < ev.Number {
+			count++
+			msg, err := f.Query().GetMessageByMsgn(ctx, count)
+			if err != nil {
 				return false, err
+			}
+			f.client.emit(Event{Kind: EventMessageNew, Message: msg})
+			if callback != nil {
+				if err := callback(msg); err != nil {
+					return false, err
+				}
 			}
 		}
 		return true, nil

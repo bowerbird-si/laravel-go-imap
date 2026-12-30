@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	mailmime "github.com/bowerbird-si/laravel-go-mail-mime"
 )
@@ -17,6 +18,7 @@ import (
 // Message represents an IMAP email message with parsed headers, bodies, flags, and attachments
 // (PHP equivalent: Webklex\PHPIMAP\Message).
 type Message struct {
+	origin       messageOrigin
 	UID          uint32
 	Msgn         uint32
 	MsgList      int
@@ -337,10 +339,10 @@ func (m *Message) extractParts(mm *mailmime.Message, cfg Config) error {
 			var text string
 			if p.HasContent() {
 				var err error
-				if strings.EqualFold(p.Charset(), "utf-8") {
+				if cs := strings.ToLower(p.Charset()); cs == "utf-8" || cs == "utf8" || cs == "us-ascii" {
 					var decoded []byte
 					decoded, err = p.BinaryContent()
-					text = string([]rune(string(decoded)))
+					text = decodeText(decoded)
 				} else {
 					text, err = p.Content()
 				}
@@ -599,7 +601,7 @@ func (m *Message) modifyFlags(ctx context.Context, mode string, flags []string) 
 	if len(flags) == 0 {
 		return fmt.Errorf("%w: at least one flag is required", ErrMessageFlag)
 	}
-	if err := m.client.ensureFolderOpen(ctx, m.FolderPath); err != nil {
+	if err := m.selectMessage(ctx); err != nil {
 		return fmt.Errorf("%w: %w", ErrMessageFlag, err)
 	}
 	wireFlags := make([]string, len(flags))
@@ -613,12 +615,12 @@ func (m *Message) modifyFlags(ctx context.Context, mode string, flags []string) 
 		}
 		wireFlags[i] = f
 	}
-	idStr := strconv.FormatUint(uint64(m.SequenceID()), 10)
-	if _, err := m.client.session().Store(mailboxContext(ctx, m.FolderPath), idStr, wireFlags, mode, true, m.Sequence); err != nil {
+	idStr := strconv.FormatUint(uint64(m.UID), 10)
+	if _, err := m.client.session().Store(m.commandContext(ctx), idStr, wireFlags, mode, true, STUID); err != nil {
 		return fmt.Errorf("%w: %w", ErrMessageFlag, err)
 	}
 	// Refresh flags from server.
-	res, err := m.client.session().Fetch(mailboxContext(ctx, m.FolderPath), idStr, []string{"FLAGS"}, m.Sequence)
+	res, err := m.client.session().Fetch(m.commandContext(ctx), idStr, []string{"FLAGS"}, STUID)
 	if err == nil && len(res) > 0 {
 		m.parseRawFlags(res[0].Flags)
 	}
@@ -648,11 +650,11 @@ func (m *Message) FetchSize(ctx context.Context) (int64, error) {
 	if m == nil || m.client == nil {
 		return 0, fmt.Errorf("%w: message is not bound to a client", ErrMessageSizeFetching)
 	}
-	if err := m.client.ensureFolderOpen(ctx, m.FolderPath); err != nil {
+	if err := m.selectMessage(ctx); err != nil {
 		return 0, fmt.Errorf("%w: %w", ErrMessageSizeFetching, err)
 	}
-	idStr := strconv.FormatUint(uint64(m.SequenceID()), 10)
-	res, err := m.client.session().Fetch(mailboxContext(ctx, m.FolderPath), idStr, []string{"RFC822.SIZE"}, m.Sequence)
+	idStr := strconv.FormatUint(uint64(m.UID), 10)
+	res, err := m.client.session().Fetch(m.commandContext(ctx), idStr, []string{"RFC822.SIZE"}, STUID)
 	if err != nil || len(res) == 0 {
 		return 0, fmt.Errorf("%w: %w", ErrMessageSizeFetching, err)
 	}
@@ -683,11 +685,11 @@ func (m *Message) fetchBodyWithItem(ctx context.Context, item string) error {
 	if m == nil || m.client == nil {
 		return fmt.Errorf("%w: message is not bound to a client", ErrMessageContentFetching)
 	}
-	if err := m.client.ensureFolderOpen(ctx, m.FolderPath); err != nil {
+	if err := m.selectMessage(ctx); err != nil {
 		return fmt.Errorf("%w: %w", ErrMessageContentFetching, err)
 	}
-	idStr := strconv.FormatUint(uint64(m.SequenceID()), 10)
-	res, err := m.client.session().Fetch(mailboxContext(ctx, m.FolderPath), idStr, []string{item}, m.Sequence)
+	idStr := strconv.FormatUint(uint64(m.UID), 10)
+	res, err := m.client.session().Fetch(m.commandContext(ctx), idStr, []string{item}, STUID)
 	if err != nil || len(res) == 0 {
 		return fmt.Errorf("%w: %w", ErrMessageContentFetching, err)
 	}
@@ -712,11 +714,11 @@ func (m *Message) StreamBody(ctx context.Context, dst io.Writer) (int64, error) 
 	if m == nil || m.client == nil {
 		return 0, fmt.Errorf("%w: message is not bound to a client", ErrMessageContentFetching)
 	}
-	if err := m.client.ensureFolderOpen(ctx, m.FolderPath); err != nil {
+	if err := m.selectMessage(ctx); err != nil {
 		return 0, fmt.Errorf("%w: %w", ErrMessageContentFetching, err)
 	}
 	item := bodyFetchItem(m.FetchOptions, m.client.account.EffectiveRFC())
-	return m.client.session().StreamFetchItem(mailboxContext(ctx, m.FolderPath), m.SequenceID(), item, m.Sequence, m.config.Limits.withDefaults().MaxMessageBytes, dst)
+	return m.client.session().StreamFetchItem(m.commandContext(ctx), m.UID, item, STUID, m.config.Limits.withDefaults().MaxMessageBytes, dst)
 }
 
 // StreamPart streams a specific RFC 3501 MIME part (for example "1", "1.2", or "2") directly
@@ -728,14 +730,14 @@ func (m *Message) StreamPart(ctx context.Context, section string, dst io.Writer)
 	if err := validatePartSection(section); err != nil {
 		return 0, err
 	}
-	if err := m.client.ensureFolderOpen(ctx, m.FolderPath); err != nil {
+	if err := m.selectMessage(ctx); err != nil {
 		return 0, fmt.Errorf("%w: %w", ErrMessageContentFetching, err)
 	}
 	item := "BODY.PEEK[" + section + "]"
 	if m.FetchOptions == FTUID {
 		item = "BODY[" + section + "]"
 	}
-	return m.client.session().StreamFetchItem(mailboxContext(ctx, m.FolderPath), m.SequenceID(), item, m.Sequence, m.config.Limits.withDefaults().MaxAttachmentBytes, dst)
+	return m.client.session().StreamFetchItem(m.commandContext(ctx), m.UID, item, STUID, m.config.Limits.withDefaults().MaxAttachmentBytes, dst)
 }
 
 func validatePartSection(section string) error {
@@ -760,12 +762,12 @@ func (m *Message) Copy(ctx context.Context, destFolderPath string, expunge bool)
 	if m == nil || m.client == nil {
 		return ErrClosed
 	}
-	if err := m.client.ensureFolderOpen(ctx, m.FolderPath); err != nil {
+	if err := m.selectMessage(ctx); err != nil {
 		return err
 	}
-	idStr := strconv.FormatUint(uint64(m.SequenceID()), 10)
+	idStr := strconv.FormatUint(uint64(m.UID), 10)
 	wireDest := EncodeUTF7IMAP(destFolderPath)
-	if err := m.client.session().Copy(mailboxContext(ctx, m.FolderPath), idStr, wireDest, m.Sequence); err != nil {
+	if err := m.client.session().Copy(m.commandContext(ctx), idStr, wireDest, STUID); err != nil {
 		return err
 	}
 
@@ -774,54 +776,78 @@ func (m *Message) Copy(ctx context.Context, destFolderPath string, expunge bool)
 }
 
 // Move moves this message to destFolderPath (PHP equivalent: Message::move()).
-func (m *Message) Move(ctx context.Context, destFolderPath string, expunge bool) error {
-	if m == nil || m.client == nil {
-		return ErrClosed
-	}
-	if err := m.client.ensureFolderOpen(ctx, m.FolderPath); err != nil {
-		return err
-	}
-	idStr := strconv.FormatUint(uint64(m.SequenceID()), 10)
-	wireDest := EncodeUTF7IMAP(destFolderPath)
-	if err := m.client.session().Move(mailboxContext(ctx, m.FolderPath), idStr, wireDest, m.Sequence); err != nil {
-		return err
-	}
-
-	m.client.emit(Event{Kind: EventMessageMoved, OldMessage: m})
-	return nil
+func (m *Message) Move(ctx context.Context, dest string, expunge bool) error {
+	_, err := m.MoveWithResult(ctx, dest)
+	return err
 }
 
-// Delete marks this message \Deleted and optionally moves to trash and/or expunges
-// (PHP equivalent: Message::delete($expunge, $trash_path, $force_move)).
-func (m *Message) Delete(ctx context.Context, expunge bool, trashPath string, forceMove bool) error {
+// Removal describes the original message after a move or delete.
+type Removal string
+
+const (
+	// Removed means MOVE or UID EXPUNGE completed.
+	Removed Removal = "removed"
+	// Flagged means the original remains marked for deletion.
+	Flagged Removal = "flagged"
+)
+
+// MoveWithResult reports whether the original remains in its mailbox.
+func (m *Message) MoveWithResult(ctx context.Context, dest string) (Removal, error) {
 	if m == nil || m.client == nil {
-		return ErrClosed
+		return "", ErrClosed
 	}
-	if err := m.SetFlag(ctx, `\Deleted`); err != nil {
-		return err
+	if err := m.selectMessage(ctx); err != nil {
+		return "", err
 	}
+	result, err := m.client.session().moveResult(m.commandContext(ctx), strconv.FormatUint(uint64(m.UID), 10), EncodeUTF7IMAP(dest), STUID)
+	if err != nil {
+		return "", err
+	}
+	m.client.emit(Event{Kind: EventMessageMoved, OldMessage: m})
+	return result, nil
+}
+
+// Delete marks or moves the message.
+func (m *Message) Delete(ctx context.Context, expunge bool, trashPath string, forceMove bool) error {
+	_, err := m.DeleteWithResult(ctx, expunge, trashPath, forceMove)
+	return err
+}
+
+// DeleteWithResult reports whether the original remains in its mailbox.
+func (m *Message) DeleteWithResult(ctx context.Context, expunge bool, trashPath string, forceMove bool) (Removal, error) {
+	if m == nil || m.client == nil {
+		return "", ErrClosed
+	}
+	result := Flagged
 	if forceMove {
 		if trashPath == "" {
 			trashPath = m.config.Options.CommonFolders.Trash
 		}
-		if trashPath != "" {
-			if err := m.Move(ctx, trashPath, false); err != nil {
-				return err
+		if trashPath == "" {
+			return "", fmt.Errorf("%w: trash folder required", ErrInvalidConfig)
+		}
+		var err error
+		result, err = m.MoveWithResult(ctx, trashPath)
+		if err != nil {
+			return "", err
+		}
+	} else {
+		if err := m.SetFlag(ctx, `\Deleted`); err != nil {
+			return "", err
+		}
+		if expunge && m.UID != 0 {
+			p := m.client.session()
+			p.mu.Lock()
+			var err error
+			result, err = p.expungeUIDLocked(m.commandContext(ctx), strconv.FormatUint(uint64(m.UID), 10))
+			p.mu.Unlock()
+			if err != nil {
+				return "", err
 			}
 		}
 	}
-
-	if expunge && !forceMove && m.UID != 0 {
-		p := m.client.session()
-		p.mu.Lock()
-		err := p.expungeUIDLocked(mailboxContext(ctx, m.FolderPath), strconv.FormatUint(uint64(m.UID), 10))
-		p.mu.Unlock()
-		if err != nil {
-			return err
-		}
-	}
 	m.client.emit(Event{Kind: EventMessageDeleted, Message: m})
-	return nil
+	return result, nil
 }
 
 // Restore removes the \Deleted flag from this message (PHP equivalent: Message::restore()).
@@ -843,12 +869,15 @@ func (m *Message) FetchBodyStructure(ctx context.Context) (*BodyStructure, error
 	if m == nil || m.client == nil {
 		return nil, fmt.Errorf("%w: message is not bound to a client", ErrMessageContentFetching)
 	}
-	if err := m.client.ensureFolderOpen(ctx, m.FolderPath); err != nil {
+	if err := m.selectMessage(ctx); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrMessageContentFetching, err)
 	}
-	idStr := strconv.FormatUint(uint64(m.SequenceID()), 10)
-	res, err := m.client.session().Fetch(mailboxContext(ctx, m.FolderPath), idStr, []string{"BODYSTRUCTURE"}, m.Sequence)
-	if err != nil || len(res) == 0 || res[0].BodyStructure == nil {
+	idStr := strconv.FormatUint(uint64(m.UID), 10)
+	res, err := m.client.session().Fetch(m.commandContext(ctx), idStr, []string{"BODYSTRUCTURE"}, STUID)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrMessageContentFetching, err)
+	}
+	if len(res) == 0 || res[0].BodyStructure == nil {
 		return nil, fmt.Errorf("%w: BODYSTRUCTURE not returned", ErrMessageContentFetching)
 	}
 	return res[0].BodyStructure, nil
@@ -861,7 +890,7 @@ func (m *Message) Thread(ctx context.Context, folder, sentFolder *Folder) ([]*Me
 		return nil, ErrClosed
 	}
 	if folder == nil && m.FolderPath != "" {
-		f, err := m.client.GetFolderByPath(ctx, m.FolderPath)
+		f, err := m.client.GetFolderByPath(ctx, decodeFolderName(m.FolderPath, ""))
 		if err == nil {
 			folder = f
 		}
@@ -981,4 +1010,38 @@ func headerFetchItem(fetch FetchOption) string {
 		return "BODY.PEEK[HEADER]"
 	}
 	return "RFC822.HEADER"
+}
+
+type originKey struct{}
+type messageOrigin struct {
+	path, session         string
+	validity, uid, number uint32
+	sequence              SequenceType
+}
+
+func (m *Message) commandContext(ctx context.Context) context.Context {
+	return context.WithValue(mailboxContext(ctx, m.FolderPath), originKey{}, m.origin)
+}
+func (m *Message) selectMessage(ctx context.Context) error {
+	o := m.origin
+	if o.uid == 0 || o.path == "" || o.path != m.FolderPath || o.uid != m.UID || o.number != m.Msgn || o.sequence != m.Sequence {
+		return ErrMailboxChanged
+	}
+	return m.client.ensureFolderOpen(ctx, o.path)
+}
+
+// Consume a truncated UTF-8 prefix as a single replacement character.
+func decodeText(data []byte) string {
+	var b strings.Builder
+	for len(data) > 0 {
+		r, n := utf8.DecodeRune(data)
+		if r == utf8.RuneError && n == 1 {
+			for n < len(data) && !utf8.FullRune(data[:n+1]) {
+				n++
+			}
+		}
+		b.WriteRune(r)
+		data = data[n:]
+	}
+	return b.String()
 }

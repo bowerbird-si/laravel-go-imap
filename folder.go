@@ -140,7 +140,7 @@ func (f *Folder) FolderStatus(ctx context.Context) (*FolderStatus, error) {
 	if err := f.client.CheckConnection(ctx); err != nil {
 		return nil, err
 	}
-	return f.client.proto.Status(ctx, f.Path, nil)
+	return f.client.session().Status(ctx, f.Path, nil)
 }
 
 // LoadStatus populates f.Status via EXAMINE (PHP equivalent: Folder::loadStatus()).
@@ -157,7 +157,7 @@ func (f *Folder) AppendMessage(ctx context.Context, rawMessage []byte, flags []s
 	if err := f.client.CheckConnection(ctx); err != nil {
 		return err
 	}
-	return f.client.proto.Append(ctx, f.Path, rawMessage, flags, internalDate)
+	return f.client.session().Append(ctx, f.Path, rawMessage, flags, internalDate)
 }
 
 // Overview fetches parsed headers for messages in sequence (default "1:*")
@@ -179,7 +179,7 @@ func (f *Folder) Overview(ctx context.Context, sequence string) (map[uint32]*Hea
 	if seq == 0 {
 		seq = STUID
 	}
-	items, err := f.client.proto.Fetch(ctx, sequence, []string{"UID", headerFetchItem(f.client.config.Options.Fetch)}, seq)
+	items, err := f.client.session().Fetch(mailboxContext(ctx, f.Path), sequence, []string{"UID", headerFetchItem(f.client.config.Options.Fetch)}, seq)
 	if err != nil {
 		return nil, err
 	}
@@ -207,7 +207,7 @@ func (f *Folder) Rename(ctx context.Context, newName string, expunge bool) error
 		return err
 	}
 	wireNew := EncodeUTF7IMAP(newName)
-	if err := f.client.proto.RenameFolder(ctx, f.Path, wireNew); err != nil {
+	if err := f.client.session().RenameFolder(ctx, f.Path, wireNew); err != nil {
 		return err
 	}
 	if expunge {
@@ -235,7 +235,7 @@ func (f *Folder) Delete(ctx context.Context, expunge bool) error {
 	if err := f.client.CheckConnection(ctx); err != nil {
 		return err
 	}
-	if err := f.client.proto.DeleteFolder(ctx, f.Path); err != nil {
+	if err := f.client.session().DeleteFolder(ctx, f.Path); err != nil {
 		return err
 	}
 	if f.client.ActiveFolder() == f.Path {
@@ -256,7 +256,7 @@ func (f *Folder) Subscribe(ctx context.Context) error {
 	if err := f.client.CheckConnection(ctx); err != nil {
 		return err
 	}
-	return f.client.proto.SubscribeFolder(ctx, f.Path)
+	return f.client.session().SubscribeFolder(ctx, f.Path)
 }
 
 // Unsubscribe unsubscribes from this folder (PHP equivalent: Folder::unsubscribe()).
@@ -267,7 +267,7 @@ func (f *Folder) Unsubscribe(ctx context.Context) error {
 	if err := f.client.CheckConnection(ctx); err != nil {
 		return err
 	}
-	return f.client.proto.UnsubscribeFolder(ctx, f.Path)
+	return f.client.session().UnsubscribeFolder(ctx, f.Path)
 }
 
 // IdleOption configures Folder.Idle behavior.
@@ -341,7 +341,7 @@ func (f *Folder) Idle(ctx context.Context, callback func(*Message) error, opts .
 		return err
 	}
 
-	return idleClient.proto.Idle(ctx, cfg.timeout, func(ev IdleEvent) (bool, error) {
+	return idleClient.session().Idle(ctx, cfg.timeout, func(ev IdleEvent) (bool, error) {
 		if ev.Kind != "EXISTS" || ev.Number == 0 {
 			return true, nil
 		}

@@ -8,7 +8,7 @@ IMAP servers and incoming email messages are untrusted network input. `laravel-g
 
 - **TLS verification on by default:** `EncryptionSSL`, `EncryptionTLS`, and `EncryptionSTARTTLS` enforce TLS 1.2+ with full certificate chain and `ServerName` verification. Disabling verification requires the explicitly named `Security.UnsafeDisableTLSVerification = true` (`IMAP_UNSAFE_DISABLE_TLS_VERIFICATION=true` in `laravelimap`). Setting `TLSConfig.InsecureSkipVerify = true` alone is rejected by `Validate()`.
 - **No plaintext authentication by default:** `Protocol.Login` and `Protocol.AuthenticateXOAuth2` refuse to transmit credentials over an unencrypted socket (`ErrPlaintextLoginDisallowed`) unless `Security.UnsafeAllowPlaintextLogin = true` (`IMAP_UNSAFE_ALLOW_PLAINTEXT_LOGIN=true`) is explicitly enabled. After `STARTTLS`, pre-upgrade capabilities are discarded and refreshed over TLS.
-- **Credential redaction:** `AccountConfig`, `Config`, and `laravelimap.Config` redact passwords and OAuth tokens in `String()`, `GoString()`, `LogValue()`, and `MarshalJSON()`. Protocol debug tracing replaces `LOGIN` and `AUTHENTICATE` payloads with `[REDACTED]`.
+- **Credential redaction:** `AccountConfig`, `Config`, and `laravelimap.Config` redact passwords and OAuth tokens in `String()`, `GoString()` and `LogValue()`. Only `AccountConfig` provides a redacted JSON representation. Protocol debug tracing replaces `LOGIN` and `AUTHENTICATE` payloads with `[REDACTED]`.
 
 ## IMAP command injection prevention
 

@@ -66,7 +66,7 @@ Follows [webklex/laravel-imap](https://github.com/Webklex/laravel-imap) 6.2.0 (c
 
 | Parity level | Abilities | Covered | Diverged | Planned | PHP fixtures | Last verified |
 | --- | --- | --- | --- | --- | --- | --- |
-| full | 49 | 42 | 7 | 0 | 123 | 2026-12-30 |
+| full | 49 | 35 | 14 | 0 | 123 | 2026-12-30 |
 
 Every ability is listed in [`parity.toml`](https://github.com/bowerbird-si/laravel-go-imap/blob/main/parity.toml), with the tests that cover it or the reason it differs.
 <!-- /kit:parity -->
@@ -92,7 +92,7 @@ See the [guide](https://github.com/bowerbird-si/laravel-go-imap/blob/main/docs/i
 <!-- /kit:compatibility -->
 
 <!-- kit:counts -->
-39 tests · 123 PHP fixtures · 5 fuzz targets (counted by `kit readme`)
+52 tests · 123 PHP fixtures · 5 fuzz targets (counted by `kit readme`)
 <!-- /kit:counts -->
 
 <!-- kit:related -->

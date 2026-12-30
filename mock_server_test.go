@@ -230,7 +230,7 @@ func (s *mockIMAPServer) serveConn(conn net.Conn) {
 	}
 
 	s.mu.Lock()
-	caps := "IMAP4rev1 STARTTLS AUTH=PLAIN AUTH=XOAUTH2 ID QUOTA"
+	caps := "IMAP4rev1 STARTTLS AUTH=PLAIN AUTH=XOAUTH2 ID QUOTA UIDPLUS"
 	if s.allowIdle {
 		caps += " IDLE"
 	}
@@ -290,10 +290,14 @@ func (s *mockIMAPServer) serveConn(conn net.Conn) {
 			continue
 		}
 
+		if upperCmd == "UID" && strings.HasPrefix(args, "EXPUNGE ") {
+			upperCmd = "EXPUNGE"
+			args = strings.TrimPrefix(args, "EXPUNGE ")
+		}
 		switch upperCmd {
 		case "CAPABILITY":
 			s.mu.Lock()
-			curCaps := "IMAP4rev1 STARTTLS AUTH=PLAIN AUTH=XOAUTH2 ID QUOTA"
+			curCaps := "IMAP4rev1 STARTTLS AUTH=PLAIN AUTH=XOAUTH2 ID QUOTA UIDPLUS"
 			if s.allowIdle {
 				curCaps += " IDLE"
 			}
@@ -471,7 +475,7 @@ func (s *mockIMAPServer) serveConn(conn net.Conn) {
 							del = true
 						}
 					}
-					if !del {
+					if !del || (args != "" && args != strconv.FormatUint(uint64(m.uid), 10)) {
 						kept = append(kept, m)
 					}
 				}

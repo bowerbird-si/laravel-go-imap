@@ -95,11 +95,13 @@ type BodyStructure struct {
 
 // wireReader reads bounded IMAP response lines, literals, and S-expressions from an io.Reader.
 type wireReader struct {
-	remaining int64
-	linesLeft int
-	br        *bufio.Reader
-	limits    Limits
-	debug     func(direction, line string)
+	streamLiteral func(int64) error
+	nodesLeft     int
+	remaining     int64
+	linesLeft     int
+	br            *bufio.Reader
+	limits        Limits
+	debug         func(direction, line string)
 }
 
 func newWireReader(r io.Reader, limits Limits, debug func(direction, line string)) *wireReader {
@@ -108,7 +110,7 @@ func newWireReader(r io.Reader, limits Limits, debug func(direction, line string
 	if bufSize < 4096 {
 		bufSize = 4096
 	}
-	return &wireReader{
+	return &wireReader{nodesLeft: lim.MaxResponseNodes,
 		remaining: lim.MaxResponseBytes, linesLeft: lim.MaxResponseLines,
 		br:     bufio.NewReaderSize(r, bufSize),
 		limits: lim,
@@ -201,6 +203,7 @@ func (w *wireReader) streamLiteralTo(n int64, maxBytes int64, dst io.Writer) (in
 
 // parsedLine holds a single IMAP server response (which may span multiple lines if it contains literals).
 type parsedLine struct {
+	ids      []uint32
 	tag      string // "*", "+", or command tag
 	raw      string // raw text after "<tag> " (for status/text responses)
 	status   string // "OK", "NO", "BAD", "BYE", "PREAUTH" if applicable
@@ -215,6 +218,16 @@ type parsedLine struct {
 
 // readResponseLine reads and parses a single complete IMAP response (including any inline literals).
 func (w *wireReader) readResponseLine(parseTokens bool) (*parsedLine, error) {
+	const prefix = "* SEARCH "
+	for i := 1; i <= len(prefix); i++ {
+		part, err := w.br.Peek(i)
+		if err != nil || !strings.EqualFold(string(part), prefix[:i]) {
+			break
+		}
+		if i == len(prefix) {
+			return w.searchLine()
+		}
+	}
 	raw, err := w.readBoundedLine()
 	if err != nil {
 		return nil, err
@@ -264,12 +277,10 @@ func (w *wireReader) parseLineBytes(raw []byte, parseTokens bool) (*parsedLine, 
 		} else {
 			pl.text = afterStatus
 		}
-		if !parseTokens {
-			return pl, nil
-		}
+		return pl, nil
 	}
 
-	if parseTokens || (pl.isUntag && strings.HasSuffix(rest, "}")) {
+	if parseTokens || pl.isUntag {
 		p := &sexpParser{
 			wr:       w,
 			cur:      raw[len(tag)+1:],
@@ -335,6 +346,12 @@ type sexpParser struct {
 }
 
 func (p *sexpParser) addNode() error {
+	if p.wr != nil {
+		if p.wr.nodesLeft <= 0 {
+			return ErrResponseLimitExceeded
+		}
+		p.wr.nodesLeft--
+	}
 	p.nodes++
 	if p.nodes > p.maxNodes {
 		return fmt.Errorf("%w: exceeded %d nodes", ErrBodyStructureDepthExceeded, p.maxNodes)
@@ -458,7 +475,12 @@ func (p *sexpParser) parseLiteral() (sexpNode, error) {
 	if p.wr == nil {
 		return sexpNode{}, fmt.Errorf("%w: literal requires stream reader", ErrResponse)
 	}
-	data, err := p.wr.readLiteralBytes(n)
+	var data []byte
+	if p.wr.streamLiteral != nil {
+		err = p.wr.streamLiteral(n)
+	} else {
+		data, err = p.wr.readLiteralBytes(n)
+	}
 	if err != nil {
 		return sexpNode{}, err
 	}
@@ -670,4 +692,49 @@ func truncateForErr(s string) string {
 		return s
 	}
 	return s[:80] + "..."
+}
+
+// SEARCH is a flat list of decimal IDs and does not need an S-expression tree.
+func (w *wireReader) searchLine() (*parsedLine, error) {
+	if w.linesLeft <= 0 || w.remaining < 9 {
+		return nil, ErrResponseLimitExceeded
+	}
+	w.linesLeft--
+	w.remaining -= 9
+	if _, err := w.br.Discard(9); err != nil {
+		return nil, err
+	}
+	line := &parsedLine{tag: "*", isUntag: true}
+	var id uint64
+	cr := false
+	for w.remaining > 0 {
+		b, err := w.br.ReadByte()
+		if err != nil {
+			return nil, err
+		}
+		w.remaining--
+		if cr && b != '\n' {
+			return nil, ErrResponse
+		}
+		switch {
+		case b >= '0' && b <= '9':
+			id = id*10 + uint64(b-'0')
+			if id > 1<<32-1 {
+				return nil, ErrResponse
+			}
+		case b == '\r':
+			cr = true
+		case b == ' ' || b == '\n':
+			if id > 0 {
+				line.ids = append(line.ids, uint32(id))
+				id = 0
+			}
+			if b == '\n' {
+				return line, nil
+			}
+		default:
+			return nil, ErrResponse
+		}
+	}
+	return nil, ErrResponseLimitExceeded
 }

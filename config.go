@@ -82,6 +82,10 @@ type DialFunc func(ctx context.Context, network, addr string) (net.Conn, error)
 
 // Limits bounds wire framing, BODYSTRUCTURE nesting, message/attachment memory, and IDLE duration.
 type Limits struct {
+	// MaxResponseNodes limits protocol values per command, excluding numeric SEARCH results.
+	MaxResponseNodes int
+	// MaxEmbeddedBytes bounds HTML after inserting inline images.
+	MaxEmbeddedBytes int
 	// MaxResponseBytes caps combined line and literal bytes per command (default 50 MiB).
 	MaxResponseBytes int64
 	// MaxResponseLineBytes caps a single IMAP response line (default 64 KiB).
@@ -109,6 +113,8 @@ type Limits struct {
 // DefaultLimits returns conservative production security limits.
 func DefaultLimits() Limits {
 	return Limits{
+		MaxResponseNodes:         1 << 20,
+		MaxEmbeddedBytes:         25 << 20,
 		MaxResponseBytes:         50 << 20,
 		MaxResponseLineBytes:     DefaultMaxResponseLineBytes,
 		MaxLiteralBytes:          DefaultMaxLiteralBytes,
@@ -125,6 +131,12 @@ func DefaultLimits() Limits {
 
 func (l Limits) withDefaults() Limits {
 	d := DefaultLimits()
+	if l.MaxResponseNodes <= 0 {
+		l.MaxResponseNodes = d.MaxResponseNodes
+	}
+	if l.MaxEmbeddedBytes <= 0 {
+		l.MaxEmbeddedBytes = d.MaxEmbeddedBytes
+	}
 	if l.MaxResponseBytes <= 0 {
 		l.MaxResponseBytes = d.MaxResponseBytes
 	}
@@ -163,6 +175,9 @@ func (l Limits) withDefaults() Limits {
 
 // Validate checks that all configured bounds are positive and consistent.
 func (l Limits) Validate() error {
+	if l.MaxResponseNodes <= 0 || l.MaxEmbeddedBytes <= 0 {
+		return fmt.Errorf("%w: MaxResponseNodes and MaxEmbeddedBytes must be positive", ErrInvalidConfig)
+	}
 	if l.MaxResponseBytes <= 0 {
 		return fmt.Errorf("%w: MaxResponseBytes must be positive", ErrInvalidConfig)
 	}

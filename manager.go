@@ -7,7 +7,6 @@ import "sync"
 type ClientManager struct {
 	mu        sync.Mutex
 	config    Config
-	accounts  map[string]*Client
 	eventHook EventHook
 }
 
@@ -17,8 +16,7 @@ func NewClientManager(cfg Config) (*ClientManager, error) {
 		return nil, err
 	}
 	return &ClientManager{
-		config:   cfg.Clone(),
-		accounts: make(map[string]*Client),
+		config: cfg.Clone(),
 	}, nil
 }
 
@@ -27,9 +25,6 @@ func (m *ClientManager) SetEventHook(hook EventHook) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.eventHook = hook
-	for _, c := range m.accounts {
-		c.SetEventHook(hook)
-	}
 }
 
 // Config returns a copy of the manager's Config.
@@ -39,7 +34,7 @@ func (m *ClientManager) Config() Config {
 	return m.config.Clone()
 }
 
-// Account returns the lazily resolved Client for account name (or DefaultAccount when name == "")
+// Account returns a separate Client for account name (or DefaultAccount when name == "")
 // (PHP equivalent: ClientManager::account($name)).
 func (m *ClientManager) Account(name string) (*Client, error) {
 	m.mu.Lock()
@@ -50,9 +45,6 @@ func (m *ClientManager) Account(name string) (*Client, error) {
 		if name == "" {
 			name = "default"
 		}
-	}
-	if existing, ok := m.accounts[name]; ok {
-		return existing, nil
 	}
 	acct, err := m.config.AccountConfig(name)
 	if err != nil {
@@ -65,7 +57,6 @@ func (m *ClientManager) Account(name string) (*Client, error) {
 	if m.eventHook != nil {
 		c.SetEventHook(m.eventHook)
 	}
-	m.accounts[name] = c
 	return c, nil
 }
 

@@ -93,6 +93,28 @@ for _, msg := range col.Items {
   The client waits for the continuation before sending the message.
 - Choose a fresh file name for each attachment. Saving to an existing path returns
   an error so two attachments with the same name can both be retained.
-- When a transfer encoding produces invalid UTF-8, the Go MIME decoder can replace
-  bad bytes with a question mark. PHP strings can retain those bytes. Use the raw
+- Invalid UTF-8 in text becomes the Unicode replacement character. Keep the raw
   message when exact bytes matter.
+
+## Sessions and message processing
+
+Each account lookup returns a separate client. An unknown name returns an error.
+Use one client per goroutine and disconnect it when the goroutine finishes.
+Discard streamed output if the download returns an error.
+After EXAMINE or a failed SELECT, select the folder again. Folder queries do
+this automatically. After an incomplete response, the next operation reconnects.
+Check the mailbox before repeating a write whose result is unknown.
+
+A MOVE fallback copies and marks the original as deleted. Single-message cleanup
+uses UID EXPUNGE when UIDPLUS is available. Otherwise the original stays flagged.
+Explicit EXPUNGE removes **all** messages marked for deletion in the mailbox.
+
+- `MaxResponseNodes` defaults to 1,048,576 parsed values per command. SEARCH
+  reads numeric results incrementally under the 50 MiB response budget so a
+  result can span more than the ordinary 64 KiB line limit.
+- `MaxEmbeddedBytes` defaults to 25 MiB. If replacing all references to an
+  inline image would exceed that size, those references remain unchanged.
+- Thread lookup checks exact message IDs across up to 32 searches and 100
+  candidates. Query individual headers to continue a larger conversation.
+- Attachment names lose leading dots, trailing dots and spaces, and directional
+  controls. Reserved device names receive a prefix. Use a directory you control.

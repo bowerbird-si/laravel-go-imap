@@ -49,7 +49,7 @@ MIME parsing delegates to [`laravel-go-mail-mime`](https://oss.bowerbird.si/go-m
 ## Flags, copying, moving, and threading
 
 - `msg.SetFlag(ctx, flags...)` / `AddFlag` and `msg.UnsetFlag(ctx, flags...)` / `RemoveFlag` update server flags and refresh `msg.Flags`.
-- `msg.Copy(ctx, dest, expunge)` and `msg.Move(ctx, dest, expunge)` copy or move messages; `Protocol.Move` falls back to `COPY` + `STORE +FLAGS.SILENT (\Deleted)` + `EXPUNGE` when the server rejects `MOVE`.
+- `msg.Copy(ctx, dest, expunge)` and `msg.Move(ctx, dest, expunge)` copy or move messages; `Protocol.Move` falls back to `COPY` + `STORE +FLAGS.SILENT (\Deleted)` and uses `UID EXPUNGE` only with UIDPLUS when the server rejects `MOVE`.
 - `msg.Delete(ctx, expunge, trashPath, forceMove)` marks `\Deleted` and optionally moves to trash and expunges; `msg.Restore(ctx, expunge)` clears `\Deleted`.
 - `msg.Thread(ctx, folder, sentFolder)` follows `Message-ID` and `In-Reply-To` links across folders.
 

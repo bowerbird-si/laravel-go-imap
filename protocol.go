@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/tls"
 	"encoding/base64"
 	"errors"
@@ -69,6 +70,8 @@ type IdleEvent struct {
 
 // Protocol implements an RFC 3501 IMAP4rev1 wire session over TCP, implicit TLS, or STARTTLS.
 type Protocol struct {
+	prefix       string
+	selected     string
 	mu           sync.Mutex
 	conn         net.Conn
 	wr           *wireReader
@@ -117,7 +120,7 @@ func (p *Protocol) trace(direction, line string) {
 
 func (p *Protocol) nextTag() string {
 	p.tagSeq++
-	return fmt.Sprintf("A%04d", p.tagSeq)
+	return fmt.Sprintf("A%s%04d", p.prefix, p.tagSeq)
 }
 
 func (p *Protocol) tlsConfig() *tls.Config {
@@ -161,11 +164,15 @@ func (p *Protocol) applyDeadline(ctx context.Context, timeout time.Duration) (fu
 	if err := conn.SetDeadline(deadline); err != nil {
 		return func() {}, err
 	}
+	done := make(chan struct{})
 	stop := context.AfterFunc(ctx, func() {
+		defer close(done)
 		_ = conn.SetDeadline(time.Now())
 	})
 	return func() {
-		stop()
+		if !stop() {
+			<-done
+		}
 		if p.conn == conn {
 			_ = conn.SetDeadline(time.Time{})
 		}
@@ -216,6 +223,7 @@ func (p *Protocol) Connect(ctx context.Context) error {
 		p.encrypted = false
 	}
 
+	p.prefix = rand.Text()
 	p.closed = false
 	p.wr = newWireReader(p.conn, p.limits, p.trace)
 	p.bw = bufio.NewWriter(p.conn)
@@ -307,6 +315,7 @@ func (p *Protocol) Close() error {
 }
 
 func (p *Protocol) closeLocked() error {
+	p.selected = ""
 	p.closed = true
 	p.encrypted = false
 	p.uidCache = make(map[uint32]uint32)
@@ -326,6 +335,12 @@ func (p *Protocol) writeCommandLocked(ctx context.Context, command string, token
 	if p.conn == nil || p.closed {
 		return "", ErrClosed
 	}
+	if ctx != nil {
+		if path, _ := ctx.Value(mailboxKey{}).(string); path != "" && p.selected != path {
+			return "", ErrClosed
+		}
+	}
+	p.wr.nodesLeft = p.limits.MaxResponseNodes
 	p.wr.remaining = p.limits.MaxResponseBytes
 	p.wr.linesLeft = p.limits.MaxResponseLines
 	for _, tok := range tokens {
@@ -396,7 +411,8 @@ func (p *Protocol) writeCommandLocked(ctx context.Context, command string, token
 }
 
 // roundTripLocked sends a command and collects all untagged response lines until the matching tag.
-func (p *Protocol) roundTripLocked(ctx context.Context, command string, tokens []wireToken, parseTokens, redactArgs, allowBye bool) ([]*parsedLine, error) {
+func (p *Protocol) roundTripLocked(ctx context.Context, command string, tokens []wireToken, parseTokens, redactArgs, allowBye bool) (result []*parsedLine, failure error) {
+	defer func() { p.finish(failure) }()
 	cleanup, err := p.applyDeadline(ctx, p.account.EffectiveTimeout())
 	if err != nil {
 		return nil, err
@@ -426,6 +442,9 @@ func (p *Protocol) roundTripLocked(ctx context.Context, command string, tokens [
 			}
 			untagged = append(untagged, pl)
 			continue
+		}
+		if !pl.isTagged || pl.tag != tag {
+			return untagged, ErrResponse
 		}
 		if pl.isTagged && pl.tag == tag {
 			if pl.code != "" {
@@ -498,6 +517,12 @@ func (p *Protocol) AuthenticateXOAuth2(ctx context.Context, username, token stri
 	}
 	defer cleanup()
 
+	completed := false
+	defer func() {
+		if !completed {
+			p.closeLocked()
+		}
+	}()
 	tag, err := p.writeCommandLocked(ctx, "AUTHENTICATE", []wireToken{{raw: "XOAUTH2"}, {raw: payload}}, true)
 	if err != nil {
 		return authError(err)
@@ -518,7 +543,11 @@ func (p *Protocol) AuthenticateXOAuth2(ctx context.Context, username, token stri
 			}
 			continue
 		}
-		if pl.isTagged && pl.tag == tag {
+		if pl.isTagged {
+			if pl.tag != tag {
+				return ErrAuthFailed
+			}
+			completed = pl.status == "OK" || pl.status == "NO" || pl.status == "BAD"
 			if pl.status == "OK" {
 				return nil
 			}
@@ -596,6 +625,8 @@ func (p *Protocol) Examine(ctx context.Context, mailbox string) (*SelectStatus, 
 }
 
 func (p *Protocol) selectOrExamineLocked(ctx context.Context, cmd, mailbox string) (*SelectStatus, error) {
+	p.selected = ""
+	p.uidCache = make(map[uint32]uint32)
 	tok, err := EncodeString(mailbox)
 	if err != nil {
 		return nil, err
@@ -603,6 +634,9 @@ func (p *Protocol) selectOrExamineLocked(ctx context.Context, cmd, mailbox strin
 	untagged, err := p.roundTripLocked(ctx, cmd, []wireToken{tok}, true, false, false)
 	if err != nil {
 		return nil, err
+	}
+	if cmd == "SELECT" {
+		p.selected = mailbox
 	}
 	st := &SelectStatus{ReadOnly: cmd == "EXAMINE"}
 	for _, pl := range untagged {
@@ -901,6 +935,7 @@ func (p *Protocol) Search(ctx context.Context, criteria []wireToken, seq Sequenc
 	}
 	var ids []uint32
 	for _, pl := range untagged {
+		ids = append(ids, pl.ids...)
 		if len(pl.tokens) > 0 && pl.tokens[0].isAtom("SEARCH") {
 			for _, tok := range pl.tokens[1:] {
 				if id, ok := tok.asUint32(); ok {
@@ -960,6 +995,7 @@ func (p *Protocol) fetchLocked(ctx context.Context, sequenceSet string, items []
 		return nil, err
 	}
 
+	positions := make(map[uint32]int)
 	var results []FetchItemResult
 	for _, pl := range untagged {
 		if len(pl.tokens) < 3 || !pl.tokens[1].isAtom("FETCH") || pl.tokens[2].kind != nodeList {
@@ -988,6 +1024,7 @@ func (p *Protocol) fetchLocked(ctx context.Context, sequenceSet string, items []
 				}
 			case upper == "FLAGS":
 				if val.kind == nodeList {
+					res.Flags = []string{}
 					for _, fn := range val.list {
 						if fs, ok := fn.asString(); ok {
 							res.Flags = append(res.Flags, fs)
@@ -1029,17 +1066,57 @@ func (p *Protocol) fetchLocked(ctx context.Context, sequenceSet string, items []
 		if res.UID != 0 && p.uidCacheOn {
 			p.uidCache[res.SeqNum] = res.UID
 		}
-		results = append(results, res)
+		key := res.SeqNum
+		if seq == STUID {
+			if res.UID == 0 {
+				continue
+			}
+			key = res.UID
+		}
+		if idx, ok := positions[key]; ok {
+			prev := results[idx]
+			if res.Header == nil {
+				res.Header = prev.Header
+			}
+			if res.Body == nil {
+				res.Body = prev.Body
+			}
+			if res.Flags == nil {
+				res.Flags = prev.Flags
+			}
+			if res.Size == 0 {
+				res.Size = prev.Size
+			}
+			if res.InternalDate == "" {
+				res.InternalDate = prev.InternalDate
+			}
+			if res.UID == 0 {
+				res.UID = prev.UID
+			}
+			if res.BodyStructure == nil {
+				res.BodyStructure = prev.BodyStructure
+			}
+			for k, v := range prev.Extensions {
+				if _, exists := res.Extensions[k]; !exists {
+					res.Extensions[k] = v
+				}
+			}
+			results[idx] = res
+		} else {
+			positions[key] = len(results)
+			results = append(results, res)
+		}
 	}
 	return results, nil
 }
 
 // StreamFetchItem fetches a single literal item (such as "BODY.PEEK[TEXT]" or "BODY.PEEK[2]")
 // for a single message and streams its payload directly into dst without buffering the whole
-// body in memory. maxBytes caps the streamed bytes (bounded by Limits.MaxLiteralBytes).
-func (p *Protocol) StreamFetchItem(ctx context.Context, id uint32, item string, seq SequenceType, maxBytes int64, dst io.Writer) (int64, error) {
+// body in memory. Discard any partial output on error. maxBytes caps the streamed bytes (bounded by Limits.MaxLiteralBytes).
+func (p *Protocol) StreamFetchItem(ctx context.Context, id uint32, item string, seq SequenceType, maxBytes int64, dst io.Writer) (count int64, failure error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	defer func() { p.finish(failure) }()
 
 	if id == 0 {
 		return 0, fmt.Errorf("%w: message id must be positive", ErrMessageNotFound)
@@ -1069,78 +1146,88 @@ func (p *Protocol) StreamFetchItem(ctx context.Context, id uint32, item string, 
 		return 0, err
 	}
 
-	var written int64
-	found := false
-	for lines := 0; lines < p.limits.MaxResponseLines; lines++ {
-		raw, err := p.wr.readBoundedLine()
-		if err != nil {
-			return written, err
+	// A UID may follow the literal. Check the completed FETCH envelope
+	// before reporting success, and never write a second payload.
+	wr := p.wr
+	found, streamed := false, false
+	wr.streamLiteral = func(n int64) error {
+		if found || streamed {
+			return ErrResponse
 		}
-		s := string(raw)
-		if strings.HasPrefix(s, tag+" ") {
-			pl, err := p.wr.parseLineBytes(raw, false)
-			if err != nil {
-				return written, err
+		streamed = true
+		var err error
+		count, err = wr.streamLiteralTo(n, maxBytes, dst)
+		return err
+	}
+	defer func() { wr.streamLiteral = nil }()
+	want := strings.Replace(strings.ToUpper(item), "BODY.PEEK[", "BODY[", 1)
+	for {
+		streamed = false
+		pl, err := wr.readResponseLine(true)
+		if err != nil {
+			p.closeLocked()
+			return count, err
+		}
+		if pl.isTagged {
+			if pl.tag != tag {
+				return count, ErrResponse
 			}
 			if pl.status != "OK" {
-				return written, &ServerError{Command: cmd, Status: pl.status, Code: pl.code, Message: pl.text}
+				return count, &ServerError{Command: cmd, Status: pl.status, Code: pl.code, Message: pl.text}
 			}
 			if !found {
-				return 0, ErrMessageNotFound
+				return count, ErrMessageNotFound
 			}
-			return written, nil
+			return count, nil
 		}
-		// Detect trailing literal "{N}" on an untagged FETCH line.
-		if strings.HasPrefix(s, "* ") && strings.Contains(strings.ToUpper(s), " FETCH ") && strings.HasSuffix(s, "}") {
-			openIdx := strings.LastIndexByte(s, '{')
-			if openIdx > 0 {
-				sizeStr := strings.TrimSuffix(s[openIdx+1:len(s)-1], "+")
-				n, parseErr := strconv.ParseInt(sizeStr, 10, 64)
-				if parseErr == nil && n >= 0 {
-					w, streamErr := p.wr.streamLiteralTo(n, maxBytes, dst)
-					written += w
-					if streamErr != nil {
-						return written, streamErr
-					}
-					found = true
-					// Drain closing line after literal (usually ")" or " UID 123)").
-					if _, err := p.wr.readBoundedLine(); err != nil {
-						return written, err
-					}
-					continue
-				}
+		if !pl.isUntag || pl.status == "BYE" {
+			return count, ErrResponse
+		}
+		if len(pl.tokens) < 3 || !pl.tokens[1].isAtom("FETCH") || pl.tokens[2].kind != nodeList {
+			if streamed {
+				return count, ErrResponse
+			}
+			continue
+		}
+		number, _ := pl.tokens[0].asUint32()
+		if seq == STUID {
+			number = 0
+		}
+		fields := pl.tokens[2].list
+		var value string
+		present := false
+		for i := 0; i+1 < len(fields); i += 2 {
+			key, _ := fields[i].asString()
+			key = strings.Replace(strings.ToUpper(key), "BODY.PEEK[", "BODY[", 1)
+			if key == "UID" && seq == STUID {
+				number, _ = fields[i+1].asUint32()
+			}
+			if key == want {
+				value, present = fields[i+1].asString()
 			}
 		}
-		// Handle non-literal quoted/NIL response (e.g. small inline body or empty string).
-		if strings.HasPrefix(s, "* ") && strings.Contains(strings.ToUpper(s), " FETCH ") {
-			pl, err := p.wr.parseLineBytes(raw, true)
+		if !present && !streamed {
+			continue
+		}
+		if !present || found || number != id {
+			return count, ErrResponse
+		}
+		if !streamed {
+			if maxBytes > 0 && int64(len(value)) > maxBytes {
+				return count, ErrLiteralLimitExceeded
+			}
+			n, err := io.WriteString(dst, value)
+			count = int64(n)
 			if err != nil {
-				return written, err
+				p.closeLocked()
+				return count, err
 			}
-			if len(pl.tokens) >= 3 && pl.tokens[2].kind == nodeList {
-				list := pl.tokens[2].list
-				for i := 0; i+1 < len(list); i += 2 {
-					k, _ := list[i].asString()
-					u := strings.ToUpper(k)
-					if u == "UID" {
-						continue
-					}
-					if val, ok := list[i+1].asString(); ok {
-						if maxBytes > 0 && int64(len(val)) > maxBytes {
-							return written, fmt.Errorf("%w: body size %d exceeds limit %d", ErrLiteralLimitExceeded, len(val), maxBytes)
-						}
-						n, werr := io.WriteString(dst, val)
-						written += int64(n)
-						if werr != nil {
-							return written, werr
-						}
-						found = true
-					}
-				}
+			if n != len(value) {
+				return count, io.ErrShortWrite
 			}
 		}
+		found = true
 	}
-	return written, fmt.Errorf("%w: exceeded %d lines for %s", ErrResponseLimitExceeded, p.limits.MaxResponseLines, cmd)
 }
 
 // GetUIDMap returns the msgn -> uid map for the currently selected mailbox (using the cache when enabled).
@@ -1357,7 +1444,7 @@ func (p *Protocol) copyLocked(ctx context.Context, sequenceSet, destMailbox stri
 }
 
 // Move moves messages in sequenceSet to destMailbox using RFC 6851 MOVE, falling back
-// to COPY + STORE +FLAGS.SILENT (\Deleted) + EXPUNGE if the server does not support MOVE.
+// to COPY and STORE +FLAGS.SILENT (\Deleted). UID moves use UID EXPUNGE with UIDPLUS.
 func (p *Protocol) Move(ctx context.Context, sequenceSet, destMailbox string, seq SequenceType) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -1390,8 +1477,10 @@ func (p *Protocol) Move(ctx context.Context, sequenceSet, destMailbox string, se
 		return err
 	}
 	p.uidCache = make(map[uint32]uint32)
-	_, err = p.roundTripLocked(ctx, "EXPUNGE", nil, false, false, false)
-	return err
+	if seq == STUID {
+		return p.expungeUIDLocked(ctx, sequenceSet)
+	}
+	return nil
 }
 
 // ID exchanges RFC 2971 client/server identification key-value pairs.
@@ -1502,9 +1591,10 @@ func parseQuotaResponses(untagged []*parsedLine) *Quota {
 // Idle enters RFC 2177 IDLE mode until timeout expires, ctx is canceled, callback returns
 // false or an error, or the server closes the connection. On exit, DONE is sent and the
 // tagged completion response is drained cleanly.
-func (p *Protocol) Idle(ctx context.Context, timeout time.Duration, onEvent func(IdleEvent) (bool, error)) error {
+func (p *Protocol) Idle(ctx context.Context, timeout time.Duration, onEvent func(IdleEvent) (bool, error)) (failure error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	defer func() { p.finish(failure) }()
 
 	if ctx == nil {
 		ctx = context.Background()
@@ -1540,7 +1630,11 @@ func (p *Protocol) Idle(ctx context.Context, timeout time.Duration, onEvent func
 		if pl.isCont {
 			break
 		}
-		if pl.isTagged && pl.tag == tag {
+		if pl.isTagged {
+			if pl.tag != tag {
+				startCleanup()
+				return ErrResponse
+			}
 			startCleanup()
 			return &ServerError{Command: "IDLE", Status: pl.status, Code: pl.code, Message: pl.text}
 		}
@@ -1551,15 +1645,10 @@ func (p *Protocol) Idle(ctx context.Context, timeout time.Duration, onEvent func
 	idleCtx, cancelIdle := context.WithTimeout(ctx, timeout)
 	defer cancelIdle()
 
-	deadline, _ := idleCtx.Deadline()
-	conn := p.conn
-	if err := conn.SetReadDeadline(deadline); err != nil {
+	cleanup, err := p.applyDeadline(idleCtx, timeout)
+	if err != nil {
 		return err
 	}
-	stopCancel := context.AfterFunc(idleCtx, func() {
-		_ = conn.SetReadDeadline(time.Now())
-	})
-
 	var loopErr error
 	timedOut := false
 	for {
@@ -1575,6 +1664,16 @@ func (p *Protocol) Idle(ctx context.Context, timeout time.Duration, onEvent func
 				loopErr = err
 			}
 			break
+		}
+		if pl.isTagged {
+			cleanup()
+			if pl.tag != tag {
+				return ErrResponse
+			}
+			if pl.status == "OK" {
+				return nil
+			}
+			return &ServerError{Command: "IDLE", Status: pl.status, Code: pl.code, Message: pl.text}
 		}
 		if pl.isUntag {
 			ev := parseIdleEvent(pl)
@@ -1594,38 +1693,42 @@ func (p *Protocol) Idle(ctx context.Context, timeout time.Duration, onEvent func
 			}
 		}
 	}
-	stopCancel()
-	_ = conn.SetReadDeadline(time.Time{})
-
-	// Send DONE\r\n unless the server already sent BYE or disconnected.
-	if p.conn != nil && !p.closed {
-		doneCtx, cancelDone := context.WithTimeout(context.Background(), p.account.EffectiveTimeout())
-		defer cancelDone()
-		doneCleanup, dErr := p.applyDeadline(doneCtx, p.account.EffectiveTimeout())
-		if dErr == nil {
-			p.trace(">>", "DONE")
-			if _, werr := p.bw.WriteString("DONE\r\n"); werr == nil && p.bw.Flush() == nil {
-				for lines := 0; lines < 128; lines++ {
-					pl, rerr := p.wr.readResponseLine(false)
-					if rerr != nil {
-						break
-					}
-					if pl.isTagged && pl.tag == tag {
-						break
-					}
-				}
-			}
-			doneCleanup()
-		}
+	cleanup()
+	doneCleanup, err := p.applyDeadline(context.Background(), p.account.EffectiveTimeout())
+	if err != nil {
+		return err
 	}
-
+	defer doneCleanup()
+	p.trace(">>", "DONE")
+	if _, err := p.bw.WriteString("DONE\r\n"); err != nil {
+		return err
+	}
+	if err := p.bw.Flush(); err != nil {
+		return err
+	}
 	if loopErr != nil {
+		p.closeLocked()
 		return loopErr
 	}
 	if timedOut {
 		return ErrIdleTimeout
 	}
-	return nil
+	for {
+		pl, err := p.wr.readResponseLine(false)
+		if err != nil {
+			return err
+		}
+		if pl.isUntag && pl.status != "BYE" {
+			continue
+		}
+		if !pl.isTagged || pl.tag != tag {
+			return ErrResponse
+		}
+		if pl.status == "OK" {
+			return nil
+		}
+		return &ServerError{Command: "IDLE", Status: pl.status, Code: pl.code, Message: pl.text}
+	}
 }
 
 func parseIdleEvent(pl *parsedLine) IdleEvent {
@@ -1653,4 +1756,30 @@ func authError(err error) error {
 		}
 	}
 	return ErrAuthFailed
+}
+
+func (p *Protocol) finish(err error) {
+	if err == nil {
+		return
+	}
+	var se *ServerError
+	if errors.As(err, &se) && (se.Status == "NO" || se.Status == "BAD") {
+		return
+	}
+	p.closeLocked()
+}
+func (p *Protocol) expungeUIDLocked(ctx context.Context, set string) error {
+	for _, capability := range p.capabilities {
+		if strings.EqualFold(capability, "UIDPLUS") {
+			_, err := p.roundTripLocked(ctx, "UID EXPUNGE", []wireToken{{raw: set}}, false, false, false)
+			p.uidCache = make(map[uint32]uint32)
+			return err
+		}
+	}
+	return nil
+}
+func (p *Protocol) mailbox() (string, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.selected, !p.closed && p.conn != nil
 }

@@ -10,6 +10,7 @@ import (
 // Client manages an authenticated IMAP4rev1 connection for a single account
 // (PHP equivalent: Webklex\PHPIMAP\Client).
 type Client struct {
+	lifecycle    sync.Mutex
 	mu           sync.Mutex
 	config       Config
 	account      AccountConfig
@@ -101,7 +102,9 @@ func (c *Client) Protocol() *Protocol {
 // Connect opens the IMAP connection (including TLS/STARTTLS) and authenticates
 // (PHP equivalent: Client::connect()).
 func (c *Client) Connect(ctx context.Context) error {
-	_ = c.Disconnect(ctx)
+	c.lifecycle.Lock()
+	defer c.lifecycle.Unlock()
+	_ = c.disconnect(ctx)
 
 	proto, err := NewProtocol(c.account, c.config.Security, c.config.Limits, c.config.Options)
 	if err != nil {
@@ -134,6 +137,12 @@ func (c *Client) Connect(ctx context.Context) error {
 
 // Disconnect logs out cleanly and closes the connection (PHP equivalent: Client::disconnect()).
 func (c *Client) Disconnect(ctx context.Context) error {
+	c.lifecycle.Lock()
+	defer c.lifecycle.Unlock()
+	return c.disconnect(ctx)
+}
+
+func (c *Client) disconnect(ctx context.Context) error {
 	c.mu.Lock()
 	proto := c.proto
 	c.proto = nil
@@ -162,10 +171,7 @@ func (c *Client) IsConnected(ctx context.Context) bool {
 
 // CheckConnection connects if not already connected (PHP equivalent: Client::checkConnection()).
 func (c *Client) CheckConnection(ctx context.Context) error {
-	c.mu.Lock()
-	proto := c.proto
-	c.mu.Unlock()
-	if proto != nil && !proto.closed {
+	if _, alive := c.session().mailbox(); alive {
 		return nil
 	}
 	return c.Connect(ctx)
@@ -174,8 +180,13 @@ func (c *Client) CheckConnection(ctx context.Context) error {
 // ActiveFolder returns the currently selected mailbox path.
 func (c *Client) ActiveFolder() string {
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.activeFolder
+	session, active := c.sessionUnlocked(), c.activeFolder
+	c.mu.Unlock()
+	name, connected := session.mailbox()
+	if !connected || name != active {
+		return ""
+	}
+	return name
 }
 
 // SetActiveFolder updates the tracked active mailbox path.
@@ -189,7 +200,7 @@ func (c *Client) ensureFolderOpen(ctx context.Context, path string) error {
 	if path == "" {
 		return nil
 	}
-	if c.ActiveFolder() == path && c.proto != nil {
+	if c.ActiveFolder() == path {
 		return nil
 	}
 	_, err := c.OpenFolder(ctx, path, false)
@@ -201,7 +212,7 @@ func (c *Client) Capabilities(ctx context.Context) ([]string, error) {
 	if err := c.CheckConnection(ctx); err != nil {
 		return nil, err
 	}
-	return c.proto.Capabilities(ctx)
+	return c.session().Capabilities(ctx)
 }
 
 // OpenFolder selects a mailbox for read-write access (PHP equivalent: Client::openFolder()).
@@ -212,7 +223,8 @@ func (c *Client) OpenFolder(ctx context.Context, path string, forceSelect bool) 
 	if !forceSelect && c.ActiveFolder() == path {
 		return nil, nil
 	}
-	st, err := c.proto.Select(ctx, path)
+	c.SetActiveFolder("")
+	st, err := c.session().Select(ctx, path)
 	if err != nil {
 		return nil, err
 	}
@@ -225,7 +237,8 @@ func (c *Client) CheckFolder(ctx context.Context, path string) (*SelectStatus, e
 	if err := c.CheckConnection(ctx); err != nil {
 		return nil, err
 	}
-	return c.proto.Examine(ctx, path)
+	c.SetActiveFolder("")
+	return c.session().Examine(ctx, path)
 }
 
 // GetFolders lists folders either hierarchically or flat (PHP equivalent: Client::getFolders()).
@@ -252,7 +265,7 @@ func (c *Client) listFolders(ctx context.Context, hierarchical bool, parent stri
 		wildcard = "%"
 	}
 	pattern := parent + wildcard
-	entries, err := c.proto.List(ctx, "", pattern)
+	entries, err := c.session().List(ctx, "", pattern)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrFolderFetching, err)
 	}
@@ -334,7 +347,7 @@ func (c *Client) CreateFolder(ctx context.Context, path string, expunge bool) (*
 		return nil, err
 	}
 	wirePath := EncodeUTF7IMAP(path)
-	if err := c.proto.CreateFolder(ctx, wirePath); err != nil {
+	if err := c.session().CreateFolder(ctx, wirePath); err != nil {
 		return nil, err
 	}
 	if expunge {
@@ -354,7 +367,7 @@ func (c *Client) DeleteFolder(ctx context.Context, path string, expunge bool) er
 		return err
 	}
 	wirePath := EncodeUTF7IMAP(path)
-	if err := c.proto.DeleteFolder(ctx, wirePath); err != nil {
+	if err := c.session().DeleteFolder(ctx, wirePath); err != nil {
 		return err
 	}
 	if c.ActiveFolder() == wirePath || c.ActiveFolder() == path {
@@ -373,7 +386,7 @@ func (c *Client) Expunge(ctx context.Context) error {
 	if err := c.CheckConnection(ctx); err != nil {
 		return err
 	}
-	return c.proto.Expunge(ctx)
+	return c.session().Expunge(ctx)
 }
 
 // ID exchanges RFC 2971 identification parameters (PHP equivalent: Client::Id()).
@@ -381,7 +394,7 @@ func (c *Client) ID(ctx context.Context, params map[string]string) (map[string]s
 	if err := c.CheckConnection(ctx); err != nil {
 		return nil, err
 	}
-	return c.proto.ID(ctx, params)
+	return c.session().ID(ctx, params)
 }
 
 // GetQuota retrieves RFC 2087 quota for the current account username (PHP equivalent: Client::getQuota()).
@@ -389,7 +402,7 @@ func (c *Client) GetQuota(ctx context.Context) (*Quota, error) {
 	if err := c.CheckConnection(ctx); err != nil {
 		return nil, err
 	}
-	return c.proto.GetQuota(ctx, "#user/"+c.account.Username)
+	return c.session().GetQuota(ctx, "#user/"+c.account.Username)
 }
 
 // GetQuotaRoot retrieves RFC 2087 quota root for mailbox (default "INBOX") (PHP equivalent: Client::getQuotaRoot()).
@@ -397,5 +410,21 @@ func (c *Client) GetQuotaRoot(ctx context.Context, mailbox string) (*Quota, erro
 	if err := c.CheckConnection(ctx); err != nil {
 		return nil, err
 	}
-	return c.proto.GetQuotaRoot(ctx, mailbox)
+	return c.session().GetQuotaRoot(ctx, mailbox)
 }
+
+type mailboxKey struct{}
+
+func mailboxContext(ctx context.Context, path string) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, mailboxKey{}, path)
+}
+func (c *Client) sessionUnlocked() *Protocol {
+	if c.proto == nil {
+		return &Protocol{closed: true}
+	}
+	return c.proto
+}
+func (c *Client) session() *Protocol { c.mu.Lock(); defer c.mu.Unlock(); return c.sessionUnlocked() }

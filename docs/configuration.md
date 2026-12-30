@@ -59,6 +59,8 @@ Configure IMAP accounts, transport encryption, authentication mechanisms, resour
 | `MaxAttachmentBytes` | `25 MiB` | Maximum decoded bytes per attachment (`ErrAttachmentLimitExceeded`). |
 | `MaxTotalAttachmentsBytes` | `50 MiB` | Maximum combined decoded attachment bytes per message (`ErrAttachmentLimitExceeded`). |
 | `MaxBodyStructureDepth` | `32` | Maximum nesting depth for S-expressions and `BODYSTRUCTURE` (`ErrBodyStructureDepthExceeded`). |
+| `MaxResponseNodes` | `1,048,576` | Parsed values across a command, excluding SEARCH numbers. |
+| `MaxEmbeddedBytes` | `25 MiB` | HTML output when embedding inline images. |
 | `MaxBodyStructureNodes` | `4,096` | Maximum nodes parsed in one S-expression or `BODYSTRUCTURE`. |
 | `DefaultIdleTimeout` | `5m` | Default `Folder.Idle` wait timeout. |
 | `MaxIdleTimeout` | `29m` | Hard upper bound on any `Folder.Idle` duration (RFC 2177 §3). |

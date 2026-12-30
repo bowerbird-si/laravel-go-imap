@@ -610,7 +610,7 @@ func (q *WhereQuery) Search(ctx context.Context) ([]uint32, error) {
 	if err := q.client.ensureFolderOpen(ctx, q.folderPath); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrGetMessagesFailed, err)
 	}
-	ids, err := q.client.proto.Search(ctx, tokens, q.sequence)
+	ids, err := q.client.session().Search(mailboxContext(ctx, q.folderPath), tokens, q.sequence)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrGetMessagesFailed, err)
 	}
@@ -688,7 +688,10 @@ func (q *WhereQuery) fetchIDs(ctx context.Context, ids []uint32, total int) (*Me
 		}
 	}
 
-	fetched, err := q.client.proto.Fetch(ctx, seqSet, items, q.sequence)
+	if err := q.client.ensureFolderOpen(ctx, q.folderPath); err != nil {
+		return nil, err
+	}
+	fetched, err := q.client.session().Fetch(mailboxContext(ctx, q.folderPath), seqSet, items, q.sequence)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrGetMessagesFailed, err)
 	}
@@ -697,12 +700,11 @@ func (q *WhereQuery) fetchIDs(ctx context.Context, ids []uint32, total int) (*Me
 	byID := make(map[uint32]FetchItemResult, len(fetched))
 	for _, res := range fetched {
 		key := res.SeqNum
-		if q.sequence == STUID && res.UID != 0 {
+		if q.sequence == STUID {
 			key = res.UID
 		}
 		byID[key] = res
 	}
-
 	msgKeyMode := q.client.config.Options.MessageKey
 	if msgKeyMode == "" {
 		msgKeyMode = MessageKeyList
@@ -866,7 +868,7 @@ func (q *WhereQuery) Filter(ctx context.Context, pred func(uid uint32) bool) (*M
 	if err := q.client.ensureFolderOpen(ctx, q.folderPath); err != nil {
 		return nil, err
 	}
-	uidMap, err := q.client.proto.GetUIDMap(ctx)
+	uidMap, err := q.client.session().GetUIDMap(mailboxContext(ctx, q.folderPath))
 	if err != nil {
 		return nil, err
 	}

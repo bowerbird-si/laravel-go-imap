@@ -337,7 +337,13 @@ func (m *Message) extractParts(mm *mailmime.Message, cfg Config) error {
 			var text string
 			if p.HasContent() {
 				var err error
-				text, err = p.Content()
+				if strings.EqualFold(p.Charset(), "utf-8") {
+					var decoded []byte
+					decoded, err = p.BinaryContent()
+					text = string([]rune(string(decoded)))
+				} else {
+					text, err = p.Content()
+				}
 				if err != nil {
 					return fmt.Errorf("%w: %w", ErrMessageContentFetching, err)
 				}
@@ -492,14 +498,32 @@ func (m *Message) HTMLBodyWithEmbeddedBase64Images() string {
 		if att == nil || att.ID == "" {
 			return body
 		}
-		b64, err := att.ContentBase64()
+		needle := "cid:" + att.ID
+		count := strings.Count(body, needle)
+		limit := m.config.Limits.withDefaults().MaxEmbeddedBytes
+		if count == 0 || len(body) > limit {
+			return body
+		}
+		data, err := att.Content()
 		if err != nil {
 			return body
 		}
+		if len(data) > limit {
+			return body
+		}
+		b64Len := ((len(data) + 2) / 3) * 4
 		ct := att.ContentType
 		if ct == "" {
 			ct = "application/octet-stream"
 		}
+		if len("data:;base64, ")+len(ct)+b64Len > len(needle)+(limit-len(body))/count {
+			return body
+		}
+		b64, err := att.ContentBase64()
+		if err != nil {
+			return body
+		}
+
 		return strings.ReplaceAll(body, "cid:"+att.ID, "data:"+ct+";base64, "+b64)
 	})
 }
@@ -590,11 +614,11 @@ func (m *Message) modifyFlags(ctx context.Context, mode string, flags []string) 
 		wireFlags[i] = f
 	}
 	idStr := strconv.FormatUint(uint64(m.SequenceID()), 10)
-	if _, err := m.client.proto.Store(ctx, idStr, wireFlags, mode, true, m.Sequence); err != nil {
+	if _, err := m.client.session().Store(mailboxContext(ctx, m.FolderPath), idStr, wireFlags, mode, true, m.Sequence); err != nil {
 		return fmt.Errorf("%w: %w", ErrMessageFlag, err)
 	}
 	// Refresh flags from server.
-	res, err := m.client.proto.Fetch(ctx, idStr, []string{"FLAGS"}, m.Sequence)
+	res, err := m.client.session().Fetch(mailboxContext(ctx, m.FolderPath), idStr, []string{"FLAGS"}, m.Sequence)
 	if err == nil && len(res) > 0 {
 		m.parseRawFlags(res[0].Flags)
 	}
@@ -628,7 +652,7 @@ func (m *Message) FetchSize(ctx context.Context) (int64, error) {
 		return 0, fmt.Errorf("%w: %w", ErrMessageSizeFetching, err)
 	}
 	idStr := strconv.FormatUint(uint64(m.SequenceID()), 10)
-	res, err := m.client.proto.Fetch(ctx, idStr, []string{"RFC822.SIZE"}, m.Sequence)
+	res, err := m.client.session().Fetch(mailboxContext(ctx, m.FolderPath), idStr, []string{"RFC822.SIZE"}, m.Sequence)
 	if err != nil || len(res) == 0 {
 		return 0, fmt.Errorf("%w: %w", ErrMessageSizeFetching, err)
 	}
@@ -663,7 +687,7 @@ func (m *Message) fetchBodyWithItem(ctx context.Context, item string) error {
 		return fmt.Errorf("%w: %w", ErrMessageContentFetching, err)
 	}
 	idStr := strconv.FormatUint(uint64(m.SequenceID()), 10)
-	res, err := m.client.proto.Fetch(ctx, idStr, []string{item}, m.Sequence)
+	res, err := m.client.session().Fetch(mailboxContext(ctx, m.FolderPath), idStr, []string{item}, m.Sequence)
 	if err != nil || len(res) == 0 {
 		return fmt.Errorf("%w: %w", ErrMessageContentFetching, err)
 	}
@@ -692,7 +716,7 @@ func (m *Message) StreamBody(ctx context.Context, dst io.Writer) (int64, error) 
 		return 0, fmt.Errorf("%w: %w", ErrMessageContentFetching, err)
 	}
 	item := bodyFetchItem(m.FetchOptions, m.client.account.EffectiveRFC())
-	return m.client.proto.StreamFetchItem(ctx, m.SequenceID(), item, m.Sequence, m.config.Limits.withDefaults().MaxMessageBytes, dst)
+	return m.client.session().StreamFetchItem(mailboxContext(ctx, m.FolderPath), m.SequenceID(), item, m.Sequence, m.config.Limits.withDefaults().MaxMessageBytes, dst)
 }
 
 // StreamPart streams a specific RFC 3501 MIME part (for example "1", "1.2", or "2") directly
@@ -711,7 +735,7 @@ func (m *Message) StreamPart(ctx context.Context, section string, dst io.Writer)
 	if m.FetchOptions == FTUID {
 		item = "BODY[" + section + "]"
 	}
-	return m.client.proto.StreamFetchItem(ctx, m.SequenceID(), item, m.Sequence, m.config.Limits.withDefaults().MaxAttachmentBytes, dst)
+	return m.client.session().StreamFetchItem(mailboxContext(ctx, m.FolderPath), m.SequenceID(), item, m.Sequence, m.config.Limits.withDefaults().MaxAttachmentBytes, dst)
 }
 
 func validatePartSection(section string) error {
@@ -741,14 +765,10 @@ func (m *Message) Copy(ctx context.Context, destFolderPath string, expunge bool)
 	}
 	idStr := strconv.FormatUint(uint64(m.SequenceID()), 10)
 	wireDest := EncodeUTF7IMAP(destFolderPath)
-	if err := m.client.proto.Copy(ctx, idStr, wireDest, m.Sequence); err != nil {
+	if err := m.client.session().Copy(mailboxContext(ctx, m.FolderPath), idStr, wireDest, m.Sequence); err != nil {
 		return err
 	}
-	if expunge {
-		if err := m.client.Expunge(ctx); err != nil {
-			return err
-		}
-	}
+
 	m.client.emit(Event{Kind: EventMessageCopied, OldMessage: m})
 	return nil
 }
@@ -763,14 +783,10 @@ func (m *Message) Move(ctx context.Context, destFolderPath string, expunge bool)
 	}
 	idStr := strconv.FormatUint(uint64(m.SequenceID()), 10)
 	wireDest := EncodeUTF7IMAP(destFolderPath)
-	if err := m.client.proto.Move(ctx, idStr, wireDest, m.Sequence); err != nil {
+	if err := m.client.session().Move(mailboxContext(ctx, m.FolderPath), idStr, wireDest, m.Sequence); err != nil {
 		return err
 	}
-	if expunge {
-		if err := m.client.Expunge(ctx); err != nil {
-			return err
-		}
-	}
+
 	m.client.emit(Event{Kind: EventMessageMoved, OldMessage: m})
 	return nil
 }
@@ -794,8 +810,13 @@ func (m *Message) Delete(ctx context.Context, expunge bool, trashPath string, fo
 			}
 		}
 	}
-	if expunge {
-		if err := m.client.Expunge(ctx); err != nil {
+
+	if expunge && !forceMove && m.UID != 0 {
+		p := m.client.session()
+		p.mu.Lock()
+		err := p.expungeUIDLocked(mailboxContext(ctx, m.FolderPath), strconv.FormatUint(uint64(m.UID), 10))
+		p.mu.Unlock()
+		if err != nil {
 			return err
 		}
 	}
@@ -811,11 +832,7 @@ func (m *Message) Restore(ctx context.Context, expunge bool) error {
 	if err := m.UnsetFlag(ctx, `\Deleted`); err != nil {
 		return err
 	}
-	if expunge {
-		if err := m.client.Expunge(ctx); err != nil {
-			return err
-		}
-	}
+
 	m.client.emit(Event{Kind: EventMessageRestored, Message: m})
 	return nil
 }
@@ -830,7 +847,7 @@ func (m *Message) FetchBodyStructure(ctx context.Context) (*BodyStructure, error
 		return nil, fmt.Errorf("%w: %w", ErrMessageContentFetching, err)
 	}
 	idStr := strconv.FormatUint(uint64(m.SequenceID()), 10)
-	res, err := m.client.proto.Fetch(ctx, idStr, []string{"BODYSTRUCTURE"}, m.Sequence)
+	res, err := m.client.session().Fetch(mailboxContext(ctx, m.FolderPath), idStr, []string{"BODYSTRUCTURE"}, m.Sequence)
 	if err != nil || len(res) == 0 || res[0].BodyStructure == nil {
 		return nil, fmt.Errorf("%w: BODYSTRUCTURE not returned", ErrMessageContentFetching)
 	}
@@ -856,9 +873,11 @@ func (m *Message) Thread(ctx context.Context, folder, sentFolder *Folder) ([]*Me
 	}
 	seen := make(map[string]bool)
 	var out []*Message
+	remaining := 32
+	candidates := 100
 	var walk func(cur *Message, depth int) error
 	walk = func(cur *Message, depth int) error {
-		if cur == nil || depth > 32 {
+		if cur == nil || depth > 32 || remaining <= 0 || len(out) >= 100 || candidates <= 0 {
 			return nil
 		}
 		mid := cur.MessageID()
@@ -880,11 +899,19 @@ func (m *Message) Thread(ctx context.Context, folder, sentFolder *Folder) ([]*Me
 
 		if mid != "" {
 			for _, sf := range searchFolders {
-				col, err := sf.Query().InReplyTo(mid).LeaveUnread().Get(ctx)
+				if remaining <= 0 || candidates <= 0 {
+					return nil
+				}
+				remaining--
+				col, err := sf.Query().InReplyTo(mid).LeaveUnread().Limit(candidates).Get(ctx)
 				if err != nil {
 					continue
 				}
+				candidates -= len(col.Items)
 				for _, child := range col.Items {
+					if child.Header == nil || !slices.Contains(child.Header.InReplyTo, mid) {
+						continue
+					}
 					if err := walk(child, depth+1); err != nil {
 						return err
 					}
@@ -897,11 +924,19 @@ func (m *Message) Thread(ctx context.Context, folder, sentFolder *Folder) ([]*Me
 					continue
 				}
 				for _, sf := range searchFolders {
-					col, err := sf.Query().MessageID(parentID).LeaveUnread().Get(ctx)
+					if remaining <= 0 || candidates <= 0 {
+						return nil
+					}
+					remaining--
+					col, err := sf.Query().MessageID(parentID).LeaveUnread().Limit(candidates).Get(ctx)
 					if err != nil {
 						continue
 					}
+					candidates -= len(col.Items)
 					for _, parent := range col.Items {
+						if parent.MessageID() != parentID {
+							continue
+						}
 						if err := walk(parent, depth+1); err != nil {
 							return err
 						}

@@ -92,7 +92,7 @@ See the [guide](https://github.com/bowerbird-si/laravel-go-imap/blob/main/docs/i
 <!-- /kit:compatibility -->
 
 <!-- kit:counts -->
-60 tests · 123 PHP fixtures · 5 fuzz targets (counted by `kit readme`)
+61 tests · 123 PHP fixtures · 5 fuzz targets (counted by `kit readme`)
 <!-- /kit:counts -->
 
 <!-- kit:related -->

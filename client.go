@@ -219,6 +219,7 @@ func (c *Client) Capabilities(ctx context.Context) ([]string, error) {
 func (c *Client) OpenFolder(ctx context.Context, path string, forceSelect bool) (*SelectStatus, error) {
 	return c.openWire(ctx, EncodeUTF7IMAP(path), forceSelect)
 }
+
 func (c *Client) openWire(ctx context.Context, path string, forceSelect bool) (*SelectStatus, error) {
 	if err := c.CheckConnection(ctx); err != nil {
 		return nil, err
@@ -237,11 +238,15 @@ func (c *Client) openWire(ctx context.Context, path string, forceSelect bool) (*
 
 // CheckFolder examines a mailbox in read-only mode (PHP equivalent: Client::checkFolder()).
 func (c *Client) CheckFolder(ctx context.Context, path string) (*SelectStatus, error) {
+	return c.checkWire(ctx, EncodeUTF7IMAP(path))
+}
+
+func (c *Client) checkWire(ctx context.Context, path string) (*SelectStatus, error) {
 	if err := c.CheckConnection(ctx); err != nil {
 		return nil, err
 	}
 	c.SetActiveFolder("")
-	return c.session().Examine(ctx, EncodeUTF7IMAP(path))
+	return c.session().Examine(ctx, path)
 }
 
 // GetFolders lists folders either hierarchically or flat (PHP equivalent: Client::getFolders()).

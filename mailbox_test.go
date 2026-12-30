@@ -745,3 +745,35 @@ func TestFolderCommands(t *testing.T) {
 		t.Fatal(log)
 	}
 }
+
+// Some servers list folder names that are not modified UTF-7.
+func TestListedFolderNames(t *testing.T) {
+	for _, name := range []string{"R&D", "Q&A-notes"} {
+		t.Run(name, func(t *testing.T) {
+			s := start(t)
+			s.boxes[name] = nil
+			c := s.client(t)
+			f, err := c.GetFolderByPath(bg, name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := f.Select(bg); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := f.Examine(bg); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := f.Query().Get(bg); err != nil {
+				t.Fatal(err)
+			}
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			log := strings.Join(s.log, " ")
+			for _, cmd := range []string{"SELECT", "EXAMINE"} {
+				if !strings.Contains(log, cmd+" \""+name+"\"") {
+					t.Fatal(log)
+				}
+			}
+		})
+	}
+}

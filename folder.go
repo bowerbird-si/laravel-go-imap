@@ -93,7 +93,10 @@ func (f *Folder) Query(extensions ...string) *WhereQuery {
 	if len(exts) == 0 && f.client != nil {
 		exts = f.client.account.Extensions
 	}
-	return NewQuery(f.client, f.FullName, exts...)
+	q := NewQuery(f.client, f.FullName, exts...)
+	// Some servers list names that are not modified UTF-7, so keep the name as listed.
+	q.folderPath = f.Path
+	return q
 }
 
 // Search is an alias for Query (PHP equivalent: Folder::search()).
@@ -111,7 +114,7 @@ func (f *Folder) Select(ctx context.Context) (*SelectStatus, error) {
 	if f == nil || f.client == nil {
 		return nil, ErrClosed
 	}
-	st, err := f.client.OpenFolder(ctx, f.FullName, true)
+	st, err := f.client.openWire(ctx, f.Path, true)
 	if err != nil {
 		return nil, err
 	}
@@ -124,7 +127,7 @@ func (f *Folder) Examine(ctx context.Context) (*SelectStatus, error) {
 	if f == nil || f.client == nil {
 		return nil, ErrClosed
 	}
-	st, err := f.client.CheckFolder(ctx, f.FullName)
+	st, err := f.client.checkWire(ctx, f.Path)
 	if err != nil {
 		return nil, err
 	}
@@ -337,7 +340,7 @@ func (f *Folder) Idle(ctx context.Context, callback func(*Message) error, opts .
 	}
 	defer func() { _ = idleClient.Disconnect(context.Background()) }()
 
-	st, err := idleClient.OpenFolder(ctx, f.FullName, true)
+	st, err := idleClient.openWire(ctx, f.Path, true)
 	if err != nil {
 		return err
 	}
@@ -350,7 +353,7 @@ func (f *Folder) Idle(ctx context.Context, callback func(*Message) error, opts .
 		if ev.Kind != "EXISTS" || ev.Number <= count {
 			return true, nil
 		}
-		if _, err := f.client.OpenFolder(ctx, f.FullName, true); err != nil {
+		if _, err := f.client.openWire(ctx, f.Path, true); err != nil {
 			return false, err
 		}
 		for count < ev.Number {

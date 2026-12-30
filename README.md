@@ -1,7 +1,7 @@
 # laravel-go-imap
 
 <!-- kit:badges -->
-[![CI](https://img.shields.io/github/actions/workflow/status/bowerbird-si/laravel-go-imap/ci.yml?branch=main&style=flat&logo=githubactions&logoColor=white&label=CI)](https://github.com/bowerbird-si/laravel-go-imap/actions/workflows/ci.yml) [![status: pre-release](https://img.shields.io/badge/status-pre--release-orange?style=flat)](#status-and-licence) [![docs](https://img.shields.io/badge/docs-guide-blue?style=flat&logo=readthedocs)](https://github.com/bowerbird-si/laravel-go-imap/blob/main/docs/index.md) [![PHP parity: full](https://img.shields.io/badge/parity-full%20%C2%B7%20123%20fixtures-brightgreen?style=flat&logo=php)](#php-parity) [![Go 1.27](https://img.shields.io/badge/Go-1.27-blue?style=flat&logo=go)](#compatibility) [![Licence: MIT](https://img.shields.io/badge/licence-MIT-blue?style=flat)](LICENSE)
+[![CI](https://img.shields.io/github/actions/workflow/status/bowerbird-si/laravel-go-imap/ci.yml?branch=main&style=flat&logo=githubactions&logoColor=white&label=CI)](https://github.com/bowerbird-si/laravel-go-imap/actions/workflows/ci.yml) [![status: alpha](https://img.shields.io/badge/status-alpha-orange?style=flat)](#status-and-licence) [![Go reference](https://img.shields.io/badge/pkg.go.dev-reference-blue?style=flat&logo=go)](https://pkg.go.dev/github.com/bowerbird-si/laravel-go-imap) [![docs](https://img.shields.io/badge/docs-guide-blue?style=flat&logo=readthedocs)](https://oss.bowerbird.si/go-imap/) [![PHP parity: full](https://img.shields.io/badge/parity-full%20%C2%B7%20123%20fixtures-brightgreen?style=flat&logo=php)](#php-parity) [![Go 1.27](https://img.shields.io/badge/Go-1.27-blue?style=flat&logo=go)](#compatibility) [![Licence: MIT](https://img.shields.io/badge/licence-MIT-blue?style=flat)](LICENSE) [![Discord](https://img.shields.io/badge/community-Discord-5865F2?style=flat&logo=discord)](https://bowerbird.si/community)
 <!-- /kit:badges -->
 
 Go port of [`webklex/laravel-imap`](https://github.com/Webklex/laravel-imap) and [`webklex/php-imap`](https://github.com/Webklex/php-imap): RFC 3501 IMAP4rev1 client with folders, search query builder, MIME attachments, IDLE, and Laravel integration.
@@ -9,12 +9,12 @@ Go port of [`webklex/laravel-imap`](https://github.com/Webklex/laravel-imap) and
 It aims to produce the same output as the PHP package on Laravel for Go, and is tested against fixtures
 that PHP itself generates.
 
-**Status:** in development, not released yet.
+**Status:** alpha (0.1.0).
 
 ## Quick start
 
 ```sh
-go get github.com/bowerbird-si/laravel-go-imap
+go get github.com/bowerbird-si/laravel-go-imap@v0.1.0
 ```
 
 ```go
@@ -40,7 +40,7 @@ func Example() {
 	}
 	query, err := imap.NewQuery(nil, "INBOX").
 		Unseen().
-		From("example.test").
+		From("example.org").
 		Since(time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)).
 		RawQuery()
 	if err != nil {
@@ -53,7 +53,7 @@ func Example() {
 	// Output:
 	// Café Invoice
 	// Hello from laravel-go-imap.
-	// UNSEEN FROM "example.test" SINCE "01-Dec-2026"
+	// UNSEEN FROM "example.org" SINCE "01-Dec-2026"
 }
 ```
 
@@ -66,7 +66,7 @@ Follows [webklex/laravel-imap](https://github.com/Webklex/laravel-imap) 6.2.0 (c
 
 | Parity level | Abilities | Covered | Diverged | Planned | PHP fixtures | Last verified |
 | --- | --- | --- | --- | --- | --- | --- |
-| full | 49 | 43 | 6 | 0 | 123 | 2026-12-15 |
+| full | 49 | 42 | 7 | 0 | 123 | 2026-12-30 |
 
 Every ability is listed in [`parity.toml`](https://github.com/bowerbird-si/laravel-go-imap/blob/main/parity.toml), with the tests that cover it or the reason it differs.
 <!-- /kit:parity -->
@@ -88,11 +88,11 @@ See the [guide](https://github.com/bowerbird-si/laravel-go-imap/blob/main/docs/i
 <!-- kit:compatibility -->
 | Module | Framework | Lowest supported | Latest tested | Go |
 | --- | --- | --- | --- | --- |
-| `github.com/bowerbird-si/laravel-go-imap` | `go.laravel.com` v0.3.0 | v0.3.0 | v0.3.0 | 1.27 |
+| `github.com/bowerbird-si/laravel-go-imap` | `go.laravel.com` v0.7.0 | v0.7.0 | v0.7.0 | 1.27 |
 <!-- /kit:compatibility -->
 
 <!-- kit:counts -->
-35 tests · 123 PHP fixtures · 5 fuzz targets (counted by `kit readme`)
+39 tests · 123 PHP fixtures · 5 fuzz targets (counted by `kit readme`)
 <!-- /kit:counts -->
 
 <!-- kit:related -->

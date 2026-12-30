@@ -271,9 +271,11 @@ func (p *Protocol) startTLSLocked(ctx context.Context) error {
 	p.bw = bufio.NewWriter(p.conn)
 	// Per RFC 3501 §6.2.1, discard pre-STARTTLS capabilities and refresh them over TLS.
 	p.capabilities = nil
-	if caps, err := p.capabilitiesLocked(ctx); err == nil {
-		p.capabilities = caps
+	caps, err := p.capabilitiesLocked(ctx)
+	if err != nil {
+		return err
 	}
+	p.capabilities = caps
 	return nil
 }
 
@@ -324,6 +326,13 @@ func (p *Protocol) writeCommandLocked(ctx context.Context, command string, token
 	if p.conn == nil || p.closed {
 		return "", ErrClosed
 	}
+	p.wr.remaining = p.limits.MaxResponseBytes
+	p.wr.linesLeft = p.limits.MaxResponseLines
+	for _, tok := range tokens {
+		if !tok.literal && strings.ContainsAny(tok.raw, "\x00\r\n") {
+			return "", ErrCommandInjection
+		}
+	}
 	tag := p.nextTag()
 	if redactArgs {
 		p.trace(">>", tag+" "+command+" [REDACTED]")
@@ -357,7 +366,13 @@ func (p *Protocol) writeCommandLocked(ctx context.Context, command string, token
 		if err := ctx.Err(); err != nil {
 			return tag, err
 		}
-		cont, err := p.wr.readResponseLine(false)
+		cont, err := p.wr.readResponseLine(true)
+		for err == nil && cont.isUntag {
+			if cont.status == "BYE" {
+				return tag, ErrClosed
+			}
+			cont, err = p.wr.readResponseLine(true)
+		}
 		if err != nil {
 			return tag, fmt.Errorf("%w: waiting for literal continuation: %w", ErrResponse, err)
 		}
@@ -455,7 +470,7 @@ func (p *Protocol) Login(ctx context.Context, username, password string) error {
 		return fmt.Errorf("%w: password: %w", ErrAuthFailed, err)
 	}
 	if _, err := p.roundTripLocked(ctx, "LOGIN", []wireToken{userTok, passTok}, false, true, false); err != nil {
-		return fmt.Errorf("%w: %w", ErrAuthFailed, err)
+		return authError(err)
 	}
 	return nil
 }
@@ -479,27 +494,27 @@ func (p *Protocol) AuthenticateXOAuth2(ctx context.Context, username, token stri
 
 	cleanup, err := p.applyDeadline(ctx, p.account.EffectiveTimeout())
 	if err != nil {
-		return fmt.Errorf("%w: %w", ErrAuthFailed, err)
+		return authError(err)
 	}
 	defer cleanup()
 
 	tag, err := p.writeCommandLocked(ctx, "AUTHENTICATE", []wireToken{{raw: "XOAUTH2"}, {raw: payload}}, true)
 	if err != nil {
-		return fmt.Errorf("%w: %w", ErrAuthFailed, err)
+		return authError(err)
 	}
 
 	for lines := 0; lines < 16; lines++ {
 		pl, err := p.wr.readResponseLine(false)
 		if err != nil {
-			return fmt.Errorf("%w: %w", ErrAuthFailed, err)
+			return authError(err)
 		}
 		if pl.isCont {
 			// Acknowledge XOAUTH2 error challenge with an empty line per RFC 7628 / Google XOAUTH2 spec.
 			if _, err := p.bw.WriteString("\r\n"); err != nil {
-				return fmt.Errorf("%w: %w", ErrAuthFailed, err)
+				return authError(err)
 			}
 			if err := p.bw.Flush(); err != nil {
-				return fmt.Errorf("%w: %w", ErrAuthFailed, err)
+				return authError(err)
 			}
 			continue
 		}
@@ -507,12 +522,7 @@ func (p *Protocol) AuthenticateXOAuth2(ctx context.Context, username, token stri
 			if pl.status == "OK" {
 				return nil
 			}
-			return fmt.Errorf("%w: %w", ErrAuthFailed, &ServerError{
-				Command: "AUTHENTICATE",
-				Status:  pl.status,
-				Code:    pl.code,
-				Message: pl.text,
-			})
+			return ErrAuthFailed
 		}
 	}
 	return fmt.Errorf("%w: excessive SASL challenges", ErrAuthFailed)
@@ -1634,4 +1644,13 @@ func parseIdleEvent(pl *parsedLine) IdleEvent {
 	}
 	ev.Kind = strings.ToUpper(fields[0])
 	return ev
+}
+
+func authError(err error) error {
+	for _, kind := range []error{context.Canceled, context.DeadlineExceeded, io.EOF, ErrClosed, ErrResponseLimitExceeded, ErrLineLimitExceeded, ErrLiteralLimitExceeded} {
+		if errors.Is(err, kind) {
+			return fmt.Errorf("%w: %w", ErrAuthFailed, kind)
+		}
+	}
+	return ErrAuthFailed
 }

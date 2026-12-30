@@ -2,6 +2,7 @@ package imap
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -720,7 +721,7 @@ func (q *WhereQuery) fetchIDs(ctx context.Context, ids []uint32, total int) (*Me
 		msg, parseErr := parseRawHeaderAndBody(res.Header, bodyBytes, res.Flags, q.client.config)
 		if parseErr != nil {
 			q.errors[id] = parseErr
-			if q.softFail {
+			if q.softFail && !errors.Is(parseErr, ErrMessageLimitExceeded) && !errors.Is(parseErr, ErrAttachmentLimitExceeded) && !errors.Is(parseErr, ErrMessageContentFetching) {
 				continue
 			}
 			return nil, fmt.Errorf("%w: message %d: %w", ErrGetMessagesFailed, id, parseErr)

@@ -5,12 +5,12 @@ Install `laravel-go-imap`, connect to an IMAP4rev1 mailbox with the framework-fr
 ## Prerequisites
 
 - Go 1.27 or newer
-- Laravel for Go `v0.3.0` (only when importing `laravelimap`)
+- Laravel for Go `v0.7.0` (only when importing `laravelimap`)
 
 ## Install
 
 ```shellscript
-go get github.com/bowerbird-si/laravel-go-imap
+go get github.com/bowerbird-si/laravel-go-imap@v0.1.0
 ```
 
 ## Parse a message and build a query
@@ -39,7 +39,7 @@ func Example() {
 	}
 	query, err := imap.NewQuery(nil, "INBOX").
 		Unseen().
-		From("example.test").
+		From("example.org").
 		Since(time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)).
 		RawQuery()
 	if err != nil {
@@ -52,7 +52,7 @@ func Example() {
 	// Output:
 	// Café Invoice
 	// Hello from laravel-go-imap.
-	// UNSEEN FROM "example.test" SINCE "01-Dec-2026"
+	// UNSEEN FROM "example.org" SINCE "01-Dec-2026"
 }
 ```
 
@@ -74,7 +74,7 @@ import (
 func fetchUnseen(ctx context.Context) error {
 	cfg := imap.DefaultConfig()
 	acct := imap.DefaultAccountConfig()
-	acct.Host = "imap.example.test"
+	acct.Host = "imap.example.org"
 	acct.Port = 993
 	acct.Encryption = imap.EncryptionSSL
 	acct.Username = "imap-user"

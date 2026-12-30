@@ -22,25 +22,25 @@ func TestPackageRegistrationEnvAndFacade(t *testing.T) {
 		Packages: []laravel.Package{
 			laravelimap.New(func(cfg *laravelimap.Config) {
 				acct := imap.DefaultAccountConfig()
-				acct.Host = "mail.example.test"
+				acct.Host = "mail.example.org"
 				acct.Port = 993
-				acct.Username = "support@example.test"
+				acct.Username = "support@example.org"
 				acct.Password = "secret-support-pass"
 				cfg.Accounts["support"] = acct
 			}),
 		},
 	}, laraveltest.FakeDisk("local"), laraveltest.Env(map[string]string{
-		"IMAP_HOST":       "imap.example.test",
+		"IMAP_HOST":       "imap.example.org",
 		"IMAP_PORT":       "993",
 		"IMAP_ENCRYPTION": "ssl",
-		"IMAP_USERNAME":   "alice@example.test",
+		"IMAP_USERNAME":   "outbox@example.org",
 		"IMAP_PASSWORD":   "top-secret-password",
 		"IMAP_TIMEOUT":    "15",
 	}))
 
 	ctx := app.Context()
 	cfg := laravelimap.ConfigFrom(ctx)
-	if cfg.Accounts["default"].Host != "imap.example.test" || cfg.Accounts["default"].Port != 993 {
+	if cfg.Accounts["default"].Host != "imap.example.org" || cfg.Accounts["default"].Port != 993 {
 		t.Fatalf("default account mismatch: %+v", cfg.Accounts["default"])
 	}
 	if strings.Contains(cfg.String(), "top-secret-password") || strings.Contains(cfg.LogValue().String(), "top-secret-password") {
@@ -51,11 +51,11 @@ func TestPackageRegistrationEnvAndFacade(t *testing.T) {
 		t.Fatalf("Manager(ctx) returned nil")
 	}
 	defaultClient, err := laravelimap.Client(ctx)
-	if err != nil || defaultClient.AccountConfig().Username != "alice@example.test" {
+	if err != nil || defaultClient.AccountConfig().Username != "outbox@example.org" {
 		t.Fatalf("Client(ctx): err=%v", err)
 	}
 	supportClient, err := laravelimap.Account(ctx, "support")
-	if err != nil || supportClient.AccountConfig().Host != "mail.example.test" {
+	if err != nil || supportClient.AccountConfig().Host != "mail.example.org" {
 		t.Fatalf("Account(ctx, support): err=%v", err)
 	}
 	adhoc, err := laravelimap.Make(ctx, imap.DefaultAccountConfig())
@@ -104,7 +104,7 @@ func TestStoreAttachmentAndEventDispatching(t *testing.T) {
 		t.Errorf("expected FlagNewEvent listener to fire")
 	}
 
-	raw := "From: Alice <alice@example.test>\r\n" +
+	raw := "From: Outbox <outbox@example.org>\r\n" +
 		"Subject: Attachment\r\n" +
 		"MIME-Version: 1.0\r\n" +
 		"Content-Type: multipart/mixed; boundary=\"b\"\r\n\r\n" +

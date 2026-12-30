@@ -4,6 +4,8 @@ Map `webklex/laravel-imap` and `webklex/php-imap` 6.2.0 configuration, client, f
 
 ## API mapping
 
+Use typed fields on `Config` and `AccountConfig` in place of PHP dot paths. Use `delete(cfg.Accounts, name)` to clear an account. Assign a new slice to replace a list.
+
 | PHP (`webklex/laravel-imap` / `php-imap`) | Go (`laravel-go-imap` / `laravelimap`) |
 | --- | --- |
 | `Client::account('default')` | `laravelimap.Account(ctx, "default")` or `mgr.Account("default")` |
@@ -11,7 +13,7 @@ Map `webklex/laravel-imap` and `webklex/php-imap` 6.2.0 configuration, client, f
 | `$client->connect()` / `$client->disconnect()` | `client.Connect(ctx)` / `client.Disconnect(ctx)` |
 | `$client->getFolders($hierarchical)` | `client.GetFolders(ctx, hierarchical, "", false)` |
 | `$client->getFolder('INBOX')` | `client.GetFolder(ctx, "INBOX")` |
-| `$folder->query()->unseen()->from('example.test')->get()` | `folder.Query().Unseen().From("example.test").Get(ctx)` |
+| `$folder->query()->unseen()->from('example.org')->get()` | `folder.Query().Unseen().From("example.org").Get(ctx)` |
 | `$folder->query()->paginate(10, $page)` | `folder.Query().Paginate(ctx, 10, page)` |
 | `$folder->query()->chunked($fn, 25)` | `folder.Query().Chunked(ctx, 25, 1, fn)` |
 | `$folder->idle($callback, 300)` | `folder.Idle(ctx, callback, imap.WithIdleTimeout(5*time.Minute))` |
@@ -78,3 +80,19 @@ for _, msg := range col.Items {
 - **Framework-free pagination (`MessagePage`):** `WhereQuery.Paginate` returns `*imap.MessagePage` rather than importing `go.laravel.com/pagination` in the core package.
 - **Typed methods instead of PHP magic `__call` / masks:** Criteria, header accessors, and `MessageMask`/`AttachmentMask` helpers are ordinary typed methods (`HTMLBodyWithEmbeddedBase64Images`, `ContentBase64`, `ImageSrc`).
 - **Safe attachment saving:** `Attachment.Save` sanitizes filenames and enforces directory containment with `os.OpenRoot`, rejecting path separators, traversal segments, and escaping symlinks.
+
+## Interpreting messages and searches
+
+- Use CRLF or LF between message lines. A bare CR does not separate headers from
+  the body. The client leaves the body empty when it cannot find the separator.
+  PHP may return part of the header block as body text in that case.
+- A search preview shows escaped quotes and backslashes. Non-ASCII and multiline
+  strings appear as a byte count in braces. The client sends the value as an IMAP
+  literal after the server asks for it. PHP shows the original value in quotes.
+- During APPEND, an unsolicited mailbox update can arrive before the continuation.
+  The client waits for the continuation before sending the message.
+- Choose a fresh file name for each attachment. Saving to an existing path returns
+  an error so two attachments with the same name can both be retained.
+- When a transfer encoding produces invalid UTF-8, the Go MIME decoder can replace
+  bad bytes with a question mark. PHP strings can retain those bytes. Use the raw
+  message when exact bytes matter.

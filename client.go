@@ -230,20 +230,22 @@ func (c *Client) CheckFolder(ctx context.Context, path string) (*SelectStatus, e
 
 // GetFolders lists folders either hierarchically or flat (PHP equivalent: Client::getFolders()).
 func (c *Client) GetFolders(ctx context.Context, hierarchical bool, parent string, softFail bool) ([]*Folder, error) {
-	return c.listFolders(ctx, hierarchical, parent, softFail, false, 0)
+	remaining := c.config.Limits.withDefaults().MaxResponseLines
+	return c.listFolders(ctx, hierarchical, parent, softFail, false, 0, &remaining)
 }
 
 // GetFoldersWithStatus lists folders and loads EXAMINE status on each (PHP equivalent: Client::getFoldersWithStatus()).
 func (c *Client) GetFoldersWithStatus(ctx context.Context, hierarchical bool, parent string, softFail bool) ([]*Folder, error) {
-	return c.listFolders(ctx, hierarchical, parent, softFail, true, 0)
+	remaining := c.config.Limits.withDefaults().MaxResponseLines
+	return c.listFolders(ctx, hierarchical, parent, softFail, true, 0, &remaining)
 }
 
-func (c *Client) listFolders(ctx context.Context, hierarchical bool, parent string, softFail, withStatus bool, depth int) ([]*Folder, error) {
+func (c *Client) listFolders(ctx context.Context, hierarchical bool, parent string, softFail, withStatus bool, depth int, remaining *int) ([]*Folder, error) {
 	if err := c.CheckConnection(ctx); err != nil {
 		return nil, err
 	}
-	if depth > c.config.Limits.withDefaults().MaxBodyStructureDepth {
-		return nil, nil
+	if depth > min(64, c.config.Limits.withDefaults().MaxBodyStructureDepth) {
+		return nil, ErrResponseLimitExceeded
 	}
 	wildcard := "*"
 	if hierarchical {
@@ -260,15 +262,24 @@ func (c *Client) listFolders(ctx context.Context, hierarchical bool, parent stri
 		}
 		return nil, fmt.Errorf("%w: no folders returned", ErrFolderFetching)
 	}
+	if len(entries) > *remaining {
+		return nil, ErrResponseLimitExceeded
+	}
+	*remaining -= len(entries)
 	folders := make([]*Folder, 0, len(entries))
 	for _, e := range entries {
 		f := newFolder(c, e.Name, e.Delimiter, e.Attributes)
 		if hierarchical && f.HasChildren {
-			children, _ := c.listFolders(ctx, true, f.Path+f.Delimiter, true, withStatus, depth+1)
+			children, err := c.listFolders(ctx, true, f.Path+f.Delimiter, true, withStatus, depth+1, remaining)
+			if err != nil {
+				return nil, err
+			}
 			f.Children = children
 		}
 		if withStatus && !f.NoSelect {
-			_ = f.LoadStatus(ctx)
+			if err := f.LoadStatus(ctx); err != nil {
+				return nil, err
+			}
 		}
 		folders = append(folders, f)
 	}

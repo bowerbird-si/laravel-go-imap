@@ -75,7 +75,7 @@ func (a *Attachment) Reader() (io.Reader, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrMessageContentFetching, err)
 	}
-	return io.LimitReader(r, a.limits.withDefaults().MaxAttachmentBytes+1), nil
+	return io.LimitReader(r, a.limits.withDefaults().MaxAttachmentBytes), nil
 }
 
 // SafeFilename returns a sanitized basename guaranteed free of path separators, traversal
@@ -146,7 +146,7 @@ func (a *Attachment) Save(dir string, customFilename ...string) (string, error) 
 	}
 	defer root.Close()
 
-	f, err := root.OpenFile(targetName, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	f, err := root.OpenFile(targetName, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return "", fmt.Errorf("imap: create attachment file: %w", err)
 	}

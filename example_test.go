@@ -20,7 +20,7 @@ func Example() {
 	}
 	query, err := imap.NewQuery(nil, "INBOX").
 		Unseen().
-		From("example.test").
+		From("example.org").
 		Since(time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)).
 		RawQuery()
 	if err != nil {
@@ -33,5 +33,5 @@ func Example() {
 	// Output:
 	// Café Invoice
 	// Hello from laravel-go-imap.
-	// UNSEEN FROM "example.test" SINCE "01-Dec-2026"
+	// UNSEEN FROM "example.org" SINCE "01-Dec-2026"
 }

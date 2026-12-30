@@ -82,6 +82,8 @@ type DialFunc func(ctx context.Context, network, addr string) (net.Conn, error)
 
 // Limits bounds wire framing, BODYSTRUCTURE nesting, message/attachment memory, and IDLE duration.
 type Limits struct {
+	// MaxResponseBytes caps combined line and literal bytes per command (default 50 MiB).
+	MaxResponseBytes int64
 	// MaxResponseLineBytes caps a single IMAP response line (default 64 KiB).
 	MaxResponseLineBytes int
 	// MaxLiteralBytes caps a single IMAP literal payload {N} (default 25 MiB).
@@ -107,6 +109,7 @@ type Limits struct {
 // DefaultLimits returns conservative production security limits.
 func DefaultLimits() Limits {
 	return Limits{
+		MaxResponseBytes:         50 << 20,
 		MaxResponseLineBytes:     DefaultMaxResponseLineBytes,
 		MaxLiteralBytes:          DefaultMaxLiteralBytes,
 		MaxResponseLines:         DefaultMaxResponseLines,
@@ -122,6 +125,9 @@ func DefaultLimits() Limits {
 
 func (l Limits) withDefaults() Limits {
 	d := DefaultLimits()
+	if l.MaxResponseBytes <= 0 {
+		l.MaxResponseBytes = d.MaxResponseBytes
+	}
 	if l.MaxResponseLineBytes <= 0 {
 		l.MaxResponseLineBytes = d.MaxResponseLineBytes
 	}
@@ -157,6 +163,9 @@ func (l Limits) withDefaults() Limits {
 
 // Validate checks that all configured bounds are positive and consistent.
 func (l Limits) Validate() error {
+	if l.MaxResponseBytes <= 0 {
+		return fmt.Errorf("%w: MaxResponseBytes must be positive", ErrInvalidConfig)
+	}
 	if l.MaxResponseLineBytes <= 0 {
 		return fmt.Errorf("%w: MaxResponseLineBytes must be positive", ErrInvalidConfig)
 	}

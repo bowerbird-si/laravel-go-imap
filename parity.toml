@@ -11,12 +11,12 @@ url = "https://github.com/Webklex/laravel-imap"
 
 [fixtures]
 count = 123
-source = "github.com/bowerbird-si/laravel-rust-imap@dac3621c4f1b08b64e6d940b144169ca34879ff2:conformance/fixtures"
+source = "github.com/bowerbird-si/laravel-rust-imap@770b587f763842c49a331604e439a736deaaaf8e:conformance/fixtures"
 path = "testdata/conformance"
 
 [parity]
 level = "full"
-verified = 2026-12-15
+verified = 2026-12-30
 
 # ---------------------------------------------------------------------------
 # Configuration & ClientManager
@@ -40,7 +40,8 @@ tests = [
 [[ability]]
 id = "config.merge_and_access"
 upstream = "Config::make(), dot-notation get/set/has/all/clear, default account inheritance, sequential array replacement, getClientConfig()"
-status = "covered"
+status = "diverged"
+reason = "Go uses typed Config fields and AccountConfig for inheritance. Replace slices directly and use map lookup and delete in place of PHP dot paths."
 core = true
 tests = [
   "wire_test.go::TestConfigAccountInheritance",

@@ -186,8 +186,8 @@ func TestConfigAccountInheritance(t *testing.T) {
 	t.Parallel()
 	cfg := imap.DefaultConfig()
 	cfg.Accounts["support"] = imap.AccountConfig{
-		Host:     "mail.example.test",
-		Username: "support@example.test",
+		Host:     "mail.example.org",
+		Username: "support@example.org",
 	}
 	resolved, err := cfg.AccountConfig("support")
 	if err != nil {
@@ -200,14 +200,14 @@ func TestConfigAccountInheritance(t *testing.T) {
 	isolated := imap.DefaultConfig()
 	isolated.DisableDefaultInherit = true
 	isolated.Accounts["isolated"] = imap.AccountConfig{
-		Host: "isolated.example.test",
+		Host: "isolated.example.org",
 		Port: 1993,
 	}
 	resIso, err := isolated.AccountConfig("isolated")
 	if err != nil {
 		t.Fatalf("AccountConfig(isolated): %v", err)
 	}
-	if resIso.Port != 1993 || resIso.Host != "isolated.example.test" || resIso.Username != "" || resIso.Encryption != "" {
+	if resIso.Port != 1993 || resIso.Host != "isolated.example.org" || resIso.Username != "" || resIso.Encryption != "" {
 		t.Errorf("isolated account unexpectedly inherited defaults: %+v", resIso)
 	}
 }

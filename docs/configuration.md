@@ -53,6 +53,7 @@ Configure IMAP accounts, transport encryption, authentication mechanisms, resour
 | --- | --- | --- |
 | `MaxResponseLineBytes` | `64 KiB` | Maximum bytes in a single server response line (`ErrLineLimitExceeded`). |
 | `MaxLiteralBytes` | `25 MiB` | Maximum bytes in a single IMAP `{N}` literal (`ErrLiteralLimitExceeded`). |
+| `MaxResponseBytes` | `50 MiB` | Total bytes in response lines and literals per command. |
 | `MaxResponseLines` | `100,000` | Maximum lines per command response (`ErrResponseLimitExceeded`). |
 | `MaxMessageBytes` | `25 MiB` | Maximum raw RFC 5322 message size (`ErrMessageLimitExceeded`). |
 | `MaxAttachmentBytes` | `25 MiB` | Maximum decoded bytes per attachment (`ErrAttachmentLimitExceeded`). |
@@ -81,3 +82,10 @@ Configure IMAP accounts, transport encryption, authentication mechanisms, resour
 | `IMAP_DISK` | `""` | Laravel storage disk name for `StoreAttachment`. |
 | `IMAP_UNSAFE_DISABLE_TLS_VERIFICATION` | `false` | Explicit opt-out for TLS certificate verification. Setting legacy `IMAP_VALIDATE_CERT=false` alone fails startup. |
 | `IMAP_UNSAFE_ALLOW_PLAINTEXT_LOGIN` | `false` | Explicit opt-out allowing plaintext authentication. |
+
+A folder listing shares `MaxResponseLines` across the hierarchy. Its depth follows
+`MaxBodyStructureDepth` up to 64. Saving an attachment requires a new file name.
+Choose a different name if the file exists.
+
+The maximum configurable nesting is 128 for IMAP lists and 64 for MIME parts.
+A MIME parsing error ends the fetch even when the query allows missing messages.

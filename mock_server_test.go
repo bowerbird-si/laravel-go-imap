@@ -120,7 +120,7 @@ func startMockIMAPServer(t *testing.T, implicitTLS bool) *mockIMAPServer {
 		implicitTLS: implicitTLS,
 		allowMove:   true,
 		allowIdle:   true,
-		validUser:   "alice@example.test",
+		validUser:   "outbox@example.org",
 		validPass:   "s3cr3t!",
 		validToken:  "oauth-token-123",
 		idleNotify:  make(chan uint32, 8),
@@ -135,24 +135,24 @@ func startMockIMAPServer(t *testing.T, implicitTLS bool) *mockIMAPServer {
 					{
 						uid:   101,
 						flags: []string{`\Seen`},
-						header: "From: Bob <bob@example.test>\r\n" +
-							"To: Alice <alice@example.test>\r\n" +
+						header: "From: Inbox <inbox@example.org>\r\n" +
+							"To: Outbox <outbox@example.org>\r\n" +
 							"Subject: Welcome\r\n" +
-							"Message-ID: <msg-101@example.test>\r\n" +
+							"Message-ID: <msg-101@example.org>\r\n" +
 							"Date: Mon, 15 Dec 2026 10:00:00 +0000\r\n" +
 							"Content-Type: text/plain; charset=UTF-8\r\n",
-						body:          "Hello Alice!",
+						body:          "Hello Outbox!",
 						bodyStructure: `("TEXT" "PLAIN" ("CHARSET" "UTF-8") NIL NIL "7BIT" 12 1)`,
 						extensions:    map[string]string{"X-GM-MSGID": "9001"},
 					},
 					{
 						uid:   102,
 						flags: []string{},
-						header: "From: Carol <carol@example.test>\r\n" +
-							"To: Alice <alice@example.test>\r\n" +
+						header: "From: Archive <archive@example.org>\r\n" +
+							"To: Outbox <outbox@example.org>\r\n" +
 							"Subject: =?UTF-8?Q?Caf=C3=A9_Invoice?=\r\n" +
-							"Message-ID: <msg-102@example.test>\r\n" +
-							"In-Reply-To: <msg-101@example.test>\r\n" +
+							"Message-ID: <msg-102@example.org>\r\n" +
+							"In-Reply-To: <msg-101@example.org>\r\n" +
 							"Date: Mon, 15 Dec 2026 11:00:00 +0000\r\n" +
 							"X-Priority: 1 (Highest)\r\n" +
 							"MIME-Version: 1.0\r\n" +
@@ -455,7 +455,7 @@ func (s *mockIMAPServer) serveConn(conn net.Conn) {
 			f.messages = append(f.messages, &mockMessage{
 				uid:    uid,
 				flags:  []string{},
-				header: "From: Appended <appended@example.test>\r\nSubject: Appended\r\nMessage-ID: <appended@example.test>\r\nDate: Mon, 15 Dec 2026 12:00:00 +0000\r\n",
+				header: "From: Appended <appended@example.org>\r\nSubject: Appended\r\nMessage-ID: <appended@example.org>\r\nDate: Mon, 15 Dec 2026 12:00:00 +0000\r\n",
 				body:   "Appended body",
 			})
 			s.mu.Unlock()
@@ -493,7 +493,7 @@ func (s *mockIMAPServer) serveConn(conn net.Conn) {
 			qLine := s.quotaLine
 			s.mu.Unlock()
 			if qLine == "" {
-				qLine = `* QUOTA "#user/alice@example.test" (STORAGE 512 10240 MESSAGE 2 1000)`
+				qLine = `* QUOTA "#user/outbox@example.org" (STORAGE 512 10240 MESSAGE 2 1000)`
 			}
 			writeLine(qLine)
 			writeLine(tag + " OK GETQUOTA completed")

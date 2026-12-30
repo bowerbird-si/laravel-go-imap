@@ -32,7 +32,7 @@ func TestParseMessageDatesAndSpoofing(t *testing.T) {
 	}
 	for _, tc := range dateCases {
 		t.Run(tc.name, func(t *testing.T) {
-			raw := "From: a@example.test\r\nDate: " + tc.raw + "\r\n\r\nBody"
+			raw := "From: a@example.org\r\nDate: " + tc.raw + "\r\n\r\nBody"
 			msg, err := imap.ParseMessageString(raw)
 			if err != nil {
 				t.Fatalf("ParseMessageString(%q): %v", tc.raw, err)
@@ -44,7 +44,7 @@ func TestParseMessageDatesAndSpoofing(t *testing.T) {
 	}
 
 	// Invalid date returns ErrInvalidMessageDate unless FallbackDate is configured.
-	badDateRaw := "From: a@example.test\r\nDate: definitely-not-a-date\r\n\r\nBody"
+	badDateRaw := "From: a@example.org\r\nDate: definitely-not-a-date\r\n\r\nBody"
 	if _, err := imap.ParseMessageString(badDateRaw); !errors.Is(err, imap.ErrInvalidMessageDate) {
 		t.Errorf("expected ErrInvalidMessageDate, got %v", err)
 	}
@@ -57,7 +57,7 @@ func TestParseMessageDatesAndSpoofing(t *testing.T) {
 	}
 
 	// Spoofing detection: sets Header.Spoofed by default, errors when DetectSpoofingError is true.
-	spoofRaw := "From: Alice <alice@example.test>\r\nReply-To: Mallory <mallory@example.test>\r\n\r\nHi"
+	spoofRaw := "From: Outbox <outbox@example.org>\r\nReply-To: Mallory <mallory@example.org>\r\n\r\nHi"
 	msgSpoof, err := imap.ParseMessageString(spoofRaw)
 	if err != nil {
 		t.Fatalf("ParseMessageString(spoof): %v", err)
@@ -76,7 +76,7 @@ func TestParseMessageMemoryLimits(t *testing.T) {
 	t.Parallel()
 	lim := imap.DefaultLimits()
 	lim.MaxMessageBytes = 128
-	oversized := "From: a@example.test\r\nSubject: big\r\n\r\n" + strings.Repeat("A", 256)
+	oversized := "From: a@example.org\r\nSubject: big\r\n\r\n" + strings.Repeat("A", 256)
 	if _, err := imap.ParseMessageString(oversized, imap.WithParseLimits(lim)); !errors.Is(err, imap.ErrMessageLimitExceeded) {
 		t.Errorf("expected ErrMessageLimitExceeded, got %v", err)
 	}
@@ -85,7 +85,7 @@ func TestParseMessageMemoryLimits(t *testing.T) {
 func TestWhereQueryBuilderFormatting(t *testing.T) {
 	t.Parallel()
 	q := imap.NewQuery(nil, "INBOX").
-		From("alice@example.test").
+		From("outbox@example.org").
 		Unseen().
 		Since(time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)).
 		Subject(`Hello "World"`).
@@ -98,7 +98,7 @@ func TestWhereQueryBuilderFormatting(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RawQuery: %v", err)
 	}
-	want := `FROM "alice@example.test" UNSEEN SINCE "01-Dec-2026" SUBJECT "Hello \"World\"" HEADER "X-Custom" "value" UID 10,20,30 FLAGGED HEADER "X-Spam-Flag" "NO"`
+	want := `FROM "outbox@example.org" UNSEEN SINCE "01-Dec-2026" SUBJECT "Hello \"World\"" HEADER "X-Custom" "value" UID 10,20,30 FLAGGED HEADER "X-Spam-Flag" "NO"`
 	if raw != want {
 		t.Errorf("RawQuery() =\n  %s\nwant:\n  %s", raw, want)
 	}

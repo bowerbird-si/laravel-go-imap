@@ -103,8 +103,8 @@ var (
 	// ErrLiteralLimitExceeded indicates that a server literal exceeded Limits.MaxLiteralBytes.
 	ErrLiteralLimitExceeded = errors.New("imap: literal exceeds maximum allowed size")
 
-	// ErrResponseLimitExceeded indicates that a command response exceeded Limits.MaxResponseLines.
-	ErrResponseLimitExceeded = errors.New("imap: response exceeds maximum allowed line count")
+	// ErrResponseLimitExceeded indicates that a command response exceeded the response budget.
+	ErrResponseLimitExceeded = errors.New("imap: response exceeds configured budget")
 
 	// ErrMessageLimitExceeded indicates that a raw message exceeded Limits.MaxMessageBytes.
 	ErrMessageLimitExceeded = errors.New("imap: message exceeds maximum allowed size")

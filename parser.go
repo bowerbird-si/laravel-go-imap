@@ -95,9 +95,11 @@ type BodyStructure struct {
 
 // wireReader reads bounded IMAP response lines, literals, and S-expressions from an io.Reader.
 type wireReader struct {
-	br     *bufio.Reader
-	limits Limits
-	debug  func(direction, line string)
+	remaining int64
+	linesLeft int
+	br        *bufio.Reader
+	limits    Limits
+	debug     func(direction, line string)
 }
 
 func newWireReader(r io.Reader, limits Limits, debug func(direction, line string)) *wireReader {
@@ -107,6 +109,7 @@ func newWireReader(r io.Reader, limits Limits, debug func(direction, line string
 		bufSize = 4096
 	}
 	return &wireReader{
+		remaining: lim.MaxResponseBytes, linesLeft: lim.MaxResponseLines,
 		br:     bufio.NewReaderSize(r, bufSize),
 		limits: lim,
 		debug:  debug,
@@ -116,11 +119,19 @@ func newWireReader(r io.Reader, limits Limits, debug func(direction, line string
 // readBoundedLine reads a single CRLF- or LF-terminated line up to limits.MaxResponseLineBytes
 // without allocating unbounded memory. The returned slice excludes trailing \r\n or \n.
 func (w *wireReader) readBoundedLine() ([]byte, error) {
+	if w.linesLeft <= 0 {
+		return nil, ErrResponseLimitExceeded
+	}
+	w.linesLeft--
 	maxBytes := w.limits.MaxResponseLineBytes
 	var line []byte
 	for {
 		frag, err := w.br.ReadSlice('\n')
-		if len(line)+len(frag) > maxBytes {
+		if int64(len(frag)) > w.remaining {
+			return nil, ErrResponseLimitExceeded
+		}
+		w.remaining -= int64(len(frag))
+		if len(frag) > maxBytes-len(line) {
 			return nil, fmt.Errorf("%w (limit %d bytes)", ErrLineLimitExceeded, maxBytes)
 		}
 		line = append(line, frag...)
@@ -134,14 +145,14 @@ func (w *wireReader) readBoundedLine() ([]byte, error) {
 			if len(line) == 0 {
 				return nil, io.EOF
 			}
-			break
+			return nil, io.ErrUnexpectedEOF
 		}
 		return nil, err
 	}
 	line = bytes.TrimSuffix(line, []byte("\n"))
 	line = bytes.TrimSuffix(line, []byte("\r"))
 	if w.debug != nil {
-		w.debug("<<", string(line))
+		w.debug("<<", "[REDACTED]")
 	}
 	return line, nil
 }
@@ -151,8 +162,15 @@ func (w *wireReader) readLiteralBytes(n int64) ([]byte, error) {
 	if n < 0 || n > w.limits.MaxLiteralBytes {
 		return nil, fmt.Errorf("%w: literal size %d exceeds limit %d", ErrLiteralLimitExceeded, n, w.limits.MaxLiteralBytes)
 	}
-	buf := make([]byte, n)
-	if _, err := io.ReadFull(w.br, buf); err != nil {
+	if n > w.remaining || int64(int(n)) != n {
+		return nil, ErrResponseLimitExceeded
+	}
+	w.remaining -= n
+	buf, err := io.ReadAll(io.LimitReader(w.br, n))
+	if err == nil && int64(len(buf)) != n {
+		err = io.ErrUnexpectedEOF
+	}
+	if err != nil {
 		return nil, fmt.Errorf("%w: truncated literal: %w", ErrResponse, err)
 	}
 	return buf, nil
@@ -170,6 +188,10 @@ func (w *wireReader) streamLiteralTo(n int64, maxBytes int64, dst io.Writer) (in
 	if n > limit {
 		return 0, fmt.Errorf("%w: literal size %d exceeds limit %d", ErrLiteralLimitExceeded, n, limit)
 	}
+	if n > w.remaining {
+		return 0, ErrResponseLimitExceeded
+	}
+	w.remaining -= n
 	written, err := io.CopyN(dst, w.br, n)
 	if err != nil {
 		return written, fmt.Errorf("%w: literal stream failed: %w", ErrResponse, err)
@@ -247,7 +269,7 @@ func (w *wireReader) parseLineBytes(raw []byte, parseTokens bool) (*parsedLine, 
 		}
 	}
 
-	if parseTokens {
+	if parseTokens || (pl.isUntag && strings.HasSuffix(rest, "}")) {
 		p := &sexpParser{
 			wr:       w,
 			cur:      raw[len(tag)+1:],
@@ -267,6 +289,13 @@ func (w *wireReader) parseLineBytes(raw []byte, parseTokens bool) (*parsedLine, 
 // using the supplied Limits. Useful for unit testing and fuzzing.
 func ParseResponseLine(line []byte, limits Limits) ([]string, error) {
 	wr := newWireReader(bytes.NewReader(nil), limits, nil)
+	if len(line) > wr.limits.MaxResponseLineBytes {
+		return nil, ErrLineLimitExceeded
+	}
+	if int64(len(line)) > wr.remaining {
+		return nil, ErrResponseLimitExceeded
+	}
+	wr.remaining -= int64(len(line))
 	pl, err := wr.parseLineBytes(line, true)
 	if err != nil {
 		return nil, err
@@ -361,7 +390,7 @@ func (p *sexpParser) parseValue() (sexpNode, error) {
 
 func (p *sexpParser) parseList() (sexpNode, error) {
 	p.depth++
-	if p.depth > p.maxDepth {
+	if p.depth > min(p.maxDepth, 128) {
 		return sexpNode{}, fmt.Errorf("%w: nesting depth exceeded %d", ErrBodyStructureDepthExceeded, p.maxDepth)
 	}
 	defer func() { p.depth-- }()
@@ -419,6 +448,9 @@ func (p *sexpParser) parseLiteral() (sexpNode, error) {
 	sizeStr := string(p.cur[start:p.pos])
 	sizeStr = strings.TrimSuffix(sizeStr, "+") // RFC 2088 LITERAL+ tolerance
 	p.pos++                                    // consume '}'
+	if p.pos != len(p.cur) {
+		return sexpNode{}, ErrResponse
+	}
 	n, err := strconv.ParseInt(sizeStr, 10, 64)
 	if err != nil || n < 0 {
 		return sexpNode{}, fmt.Errorf("%w: invalid literal size %q", ErrResponse, sizeStr)

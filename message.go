@@ -100,7 +100,8 @@ func newMailMimeParser(lim Limits) *mailmime.Parser {
 	return mailmime.NewParser(
 		mailmime.WithMaxInputBytes(l.MaxMessageBytes),
 		mailmime.WithMaxDecodedBytes(l.MaxAttachmentBytes),
-		mailmime.WithMaxPartDepth(l.MaxBodyStructureDepth),
+		mailmime.WithMaxPartDepth(min(64, l.MaxBodyStructureDepth)),
+		mailmime.WithStrictLimits(true),
 		mailmime.WithMaxPartCount(l.MaxBodyStructureNodes),
 	)
 }
@@ -137,7 +138,11 @@ func ParseMessageReader(r io.Reader, opts ...ParseOption) (*Message, error) {
 		}
 	}
 	lim := cfg.Limits.withDefaults()
-	data, err := io.ReadAll(io.LimitReader(r, lim.MaxMessageBytes+1))
+	limit := lim.MaxMessageBytes
+	if limit < 1<<63-1 {
+		limit++
+	}
+	data, err := io.ReadAll(io.LimitReader(r, limit))
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrMessageContentFetching, err)
 	}
@@ -253,6 +258,7 @@ func (m *Message) extractParts(mm *mailmime.Message, cfg Config) error {
 	var leafParts []*mailmime.Part
 	collectLeafParts(mm.Part, &leafParts, 0, lim.MaxBodyStructureDepth)
 
+	bodyParts := make(map[string][]string)
 	var totalAttachBytes int64
 	partNum := 0
 	for _, p := range leafParts {
@@ -340,15 +346,17 @@ func (m *Message) extractParts(mm *mailmime.Message, cfg Config) error {
 			if key == "" || key == "plain" {
 				key = "text"
 			}
-			if prev, ok := m.Bodies[key]; ok && prev != "" {
-				if text != "" {
-					m.Bodies[key] = prev + "\n" + text
-				}
-			} else {
-				m.Bodies[key] = text
+			text = strings.TrimRight(text, "\r\n")
+			if text != "" {
+				bodyParts[key] = append(bodyParts[key], text)
+			} else if _, ok := bodyParts[key]; !ok {
+				bodyParts[key] = nil
 			}
 		}
 		partNum++
+	}
+	for key, parts := range bodyParts {
+		m.Bodies[key] = strings.Join(parts, "\n")
 	}
 	return nil
 }

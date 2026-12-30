@@ -213,15 +213,15 @@ func TestConformanceConfigDefaults(t *testing.T) {
 			case "cfg-merge-inherit-default":
 				cfg := imap.DefaultConfig()
 				cfg.Accounts["support"] = imap.AccountConfig{
-					Host:     "mail.example.test",
-					Username: "support@example.test",
+					Host:     "mail.example.org",
+					Username: "support@example.org",
 				}
 				got, err := cfg.AccountConfig("support")
 				if err != nil {
 					t.Fatalf("[%s] AccountConfig: %v", tc.ID, err)
 				}
-				if got.Host != "mail.example.test" || got.Port != 993 || got.Protocol != "imap" ||
-					got.Encryption != imap.EncryptionSSL || got.Username != "support@example.test" ||
+				if got.Host != "mail.example.org" || got.Port != 993 || got.Protocol != "imap" ||
+					got.Encryption != imap.EncryptionSSL || got.Username != "support@example.org" ||
 					got.RFC != "RFC822" || got.Timeout != 30*time.Second {
 					t.Errorf("[%s] inherited account mismatch: %+v", tc.ID, got)
 				}
@@ -229,14 +229,14 @@ func TestConformanceConfigDefaults(t *testing.T) {
 				cfg := imap.DefaultConfig()
 				cfg.DisableDefaultInherit = true
 				cfg.Accounts["isolated"] = imap.AccountConfig{
-					Host: "isolated.example.test",
+					Host: "isolated.example.org",
 					Port: 1993,
 				}
 				got, err := cfg.AccountConfig("isolated")
 				if err != nil {
 					t.Fatalf("[%s] AccountConfig: %v", tc.ID, err)
 				}
-				if got.Host != "isolated.example.test" || got.Port != 1993 || got.Encryption != "" || got.Username != "" {
+				if got.Host != "isolated.example.org" || got.Port != 1993 || got.Encryption != "" || got.Username != "" {
 					t.Errorf("[%s] isolated account mismatch: %+v", tc.ID, got)
 				}
 			case "cfg-merge-replace-sequential-flags":
@@ -251,16 +251,16 @@ func TestConformanceConfigDefaults(t *testing.T) {
 			case "cfg-manager-make-and-account":
 				cfg := imap.DefaultConfig()
 				cfg.Accounts["default"] = imap.AccountConfig{
-					Host:       "imap.example.test",
+					Host:       "imap.example.org",
 					Port:       993,
 					Encryption: imap.EncryptionSSL,
-					Username:   "alice@example.test",
+					Username:   "outbox@example.org",
 				}
 				cfg.Accounts["billing"] = imap.AccountConfig{
-					Host:       "billing.example.test",
+					Host:       "billing.example.org",
 					Port:       143,
 					Encryption: imap.EncryptionSTARTTLS,
-					Username:   "billing@example.test",
+					Username:   "billing@example.org",
 				}
 				mgr, err := imap.NewClientManager(cfg)
 				if err != nil {
@@ -275,21 +275,21 @@ func TestConformanceConfigDefaults(t *testing.T) {
 					t.Fatalf("[%s] Account(billing): %v", tc.ID, err)
 				}
 				adhocClient, err := mgr.Make(imap.AccountConfig{
-					Host:       "adhoc.example.test",
+					Host:       "adhoc.example.org",
 					Port:       993,
 					Encryption: imap.EncryptionSSL,
-					Username:   "adhoc@example.test",
+					Username:   "adhoc@example.org",
 				})
 				if err != nil {
 					t.Fatalf("[%s] Make: %v", tc.ID, err)
 				}
-				if defClient.AccountConfig().Host != "imap.example.test" || defClient.AccountConfig().Username != "alice@example.test" {
+				if defClient.AccountConfig().Host != "imap.example.org" || defClient.AccountConfig().Username != "outbox@example.org" {
 					t.Errorf("[%s] default client mismatch: %+v", tc.ID, defClient.AccountConfig())
 				}
-				if billClient.AccountConfig().Host != "billing.example.test" || billClient.AccountConfig().Port != 143 || billClient.AccountConfig().Encryption != imap.EncryptionSTARTTLS {
+				if billClient.AccountConfig().Host != "billing.example.org" || billClient.AccountConfig().Port != 143 || billClient.AccountConfig().Encryption != imap.EncryptionSTARTTLS {
 					t.Errorf("[%s] billing client mismatch: %+v", tc.ID, billClient.AccountConfig())
 				}
-				if adhocClient.AccountConfig().Host != "adhoc.example.test" || adhocClient.AccountConfig().Username != "adhoc@example.test" {
+				if adhocClient.AccountConfig().Host != "adhoc.example.org" || adhocClient.AccountConfig().Username != "adhoc@example.org" {
 					t.Errorf("[%s] adhoc client mismatch: %+v", tc.ID, adhocClient.AccountConfig())
 				}
 			default:
@@ -405,13 +405,13 @@ func TestConformanceQueryBuilder(t *testing.T) {
 		case "query-flagged-raw":
 			return imap.NewQueryWithConfig(cfg, "INBOX").Flagged(), ""
 		case "query-from":
-			return imap.NewQueryWithConfig(cfg, "INBOX").From("alice@example.test"), ""
+			return imap.NewQueryWithConfig(cfg, "INBOX").From("outbox@example.org"), ""
 		case "query-to":
-			return imap.NewQueryWithConfig(cfg, "INBOX").To("bob@example.test"), ""
+			return imap.NewQueryWithConfig(cfg, "INBOX").To("inbox@example.org"), ""
 		case "query-cc":
-			return imap.NewQueryWithConfig(cfg, "INBOX").Cc("carol@example.test"), ""
+			return imap.NewQueryWithConfig(cfg, "INBOX").Cc("archive@example.org"), ""
 		case "query-bcc":
-			return imap.NewQueryWithConfig(cfg, "INBOX").Bcc("audit@example.test"), ""
+			return imap.NewQueryWithConfig(cfg, "INBOX").Bcc("audit@example.org"), ""
 		case "query-subject":
 			return imap.NewQueryWithConfig(cfg, "INBOX").Subject("Quarterly Report"), ""
 		case "query-text":
@@ -442,9 +442,9 @@ func TestConformanceQueryBuilder(t *testing.T) {
 			return imap.NewQueryWithConfig(cfg, "INBOX").UIDIn([]uint32{101, 102, 105}), "UID 101,102,105"
 		case "query-message-id":
 			// Injection-safe RFC 3501 HEADER encoding always quotes string operands.
-			return imap.NewQueryWithConfig(cfg, "INBOX").MessageID("msg-1@example.test"), `HEADER "Message-ID" "msg-1@example.test"`
+			return imap.NewQueryWithConfig(cfg, "INBOX").MessageID("msg-1@example.org"), `HEADER "Message-ID" "msg-1@example.org"`
 		case "query-in-reply-to":
-			return imap.NewQueryWithConfig(cfg, "INBOX").InReplyTo("msg-1@example.test"), `HEADER "In-Reply-To" "msg-1@example.test"`
+			return imap.NewQueryWithConfig(cfg, "INBOX").InReplyTo("msg-1@example.org"), `HEADER "In-Reply-To" "msg-1@example.org"`
 		case "query-no-x-spam":
 			// RFC 3501 compliant HEADER criterion (PHP omits HEADER).
 			return imap.NewQueryWithConfig(cfg, "INBOX").NoXSpam(), `HEADER "X-Spam-Flag" "NO"`
@@ -455,17 +455,17 @@ func TestConformanceQueryBuilder(t *testing.T) {
 		case "query-custom":
 			return imap.NewQueryWithConfig(cfg, "INBOX").Larger(1024), ""
 		case "query-combined-unseen-from-since":
-			return imap.NewQueryWithConfig(cfg, "INBOX").Unseen().From("alice@example.test").Where("SINCE", "2026-12-01"), ""
+			return imap.NewQueryWithConfig(cfg, "INBOX").Unseen().From("outbox@example.org").Where("SINCE", "2026-12-01"), ""
 		case "query-or-where":
 			return imap.NewQueryWithConfig(cfg, "INBOX").OrWhere(func(q *imap.WhereQuery) {
-				q.From("alice@example.test").From("carol@example.test")
+				q.From("outbox@example.org").From("archive@example.org")
 			}), ""
 		case "query-not-from":
-			return imap.NewQueryWithConfig(cfg, "INBOX").Not().From("spam@example.test"), ""
+			return imap.NewQueryWithConfig(cfg, "INBOX").Not().From("spam@example.org"), ""
 		case "query-not-seen":
 			return imap.NewQueryWithConfig(cfg, "INBOX").Not().Seen(), ""
 		case "query-magic-aliases":
-			return imap.NewQueryWithConfig(cfg, "INBOX").Unseen().From("alice@example.test"), ""
+			return imap.NewQueryWithConfig(cfg, "INBOX").Unseen().From("outbox@example.org"), ""
 		case "query-when-unless":
 			return imap.NewQueryWithConfig(cfg, "INBOX").
 				When(true, func(q *imap.WhereQuery) { q.Seen() }).
@@ -610,16 +610,16 @@ type messagesMIMEFixture struct {
 
 // Synthetic raw RFC 5322 inputs corresponding to the 10 msg-* fixtures in messages-mime.json.
 var conformanceRawMessages = map[string]string{
-	"msg-plain-utf8":                  "From: Alice Example <alice@example.test>\r\nTo: Bob Example <bob@example.test>\r\nSubject: Simple UTF-8 Greeting\r\nDate: Tue, 15 Dec 2026 09:00:00 +0000\r\nMessage-ID: <plain-1@example.test>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: 8bit\r\n\r\nHello Bob, café au lait!\r\n",
-	"msg-qp-iso8859-1":                "From: Alice Example <alice@example.test>\r\nTo: Bob Example <bob@example.test>\r\nSubject: =?ISO-8859-1?Q?Caf=E9_Menu?=\r\nDate: Tue, 15 Dec 2026 09:15:00 +0000\r\nMessage-ID: <qp-1@example.test>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=ISO-8859-1\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\nCr=E8me br=FBl=E9e at the caf=E9.\r\n",
-	"msg-base64-utf8":                 "From: Alice Example <alice@example.test>\r\nTo: Bob Example <bob@example.test>\r\nSubject: =?UTF-8?B?VGVzdCBTdWJqZWN0IOKclA==?=\r\nDate: Tue, 15 Dec 2026 09:30:00 +0000\r\nMessage-ID: <b64-1@example.test>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\nSGVsbG8gd29ybGQg8J+Tpw==\r\n",
-	"msg-multipart-alternative":       "From: Alice Example <alice@example.test>\r\nTo: Bob Example <bob@example.test>, Carol Example <carol@example.test>\r\nCc: Audit Desk <audit@example.test>\r\nReply-To: Support Team <support@example.test>\r\nSubject: Monthly Digest\r\nDate: Tue, 15 Dec 2026 10:00:00 +0000\r\nMessage-ID: <alt-1@example.test>\r\nIn-Reply-To: <root-0@example.test>\r\nReferences: <root-0@example.test> <mid-1@example.test>\r\nX-Priority: 1\r\nMIME-Version: 1.0\r\nContent-Type: multipart/alternative; boundary=\"b-alt\"\r\n\r\n--b-alt\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\nPlain digest body.\r\n--b-alt\r\nContent-Type: text/html; charset=UTF-8\r\n\r\n<h1>Monthly Digest</h1><p>HTML digest body.</p>\r\n--b-alt--\r\n",
-	"msg-multipart-mixed-attachments": "From: Jane Van Placeholder <jane@example.test>\r\nTo: Bob Example <bob@example.test>\r\nSubject: Invoice and Logo\r\nDate: Tue, 15 Dec 2026 10:30:00 +0000\r\nMessage-ID: <mixed-1@example.test>\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=\"b-mix\"\r\n\r\n--b-mix\r\nContent-Type: multipart/alternative; boundary=\"b-inner\"\r\n\r\n--b-inner\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\nSee attached invoice.\r\n--b-inner\r\nContent-Type: text/html; charset=UTF-8\r\n\r\n<p>See attached invoice: <img src=\"cid:logo-1@example.test\"></p>\r\n--b-inner--\r\n--b-mix\r\nContent-Type: text/plain; name=\"notes.txt\"\r\nContent-Disposition: attachment; filename=\"notes.txt\"\r\nContent-Transfer-Encoding: base64\r\n\r\nSW52b2ljZSBub3RlcyBsaW5lIDEK\r\n--b-mix\r\nContent-Type: image/png; name=\"dot.png\"\r\nContent-Disposition: inline; filename=\"dot.png\"\r\nContent-ID: <logo-1@example.test>\r\nContent-Transfer-Encoding: base64\r\n\r\niVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=\r\n--b-mix--\r\n",
-	"msg-inline-text-not-attachment":  "From: Alice Example <alice@example.test>\r\nTo: Bob Example <bob@example.test>\r\nSubject: Inline Plain Part\r\nDate: Tue, 15 Dec 2026 11:00:00 +0000\r\nMessage-ID: <inline-1@example.test>\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=\"b-inl\"\r\n\r\n--b-inl\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Disposition: inline\r\n\r\nInline body text without filename or CID.\r\n--b-inl--\r\n",
-	"msg-rfc2231-filename":            "From: Alice Example <alice@example.test>\r\nTo: Bob Example <bob@example.test>\r\nSubject: RFC 2231 Filename\r\nDate: Tue, 15 Dec 2026 11:15:00 +0000\r\nMessage-ID: <rfc2231-1@example.test>\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=\"b-2231\"\r\n\r\n--b-2231\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\nBody text.\r\n--b-2231\r\nContent-Type: application/octet-stream\r\nContent-Disposition: attachment; filename*0*=UTF-8''quarterly_; filename*1*=caf%C3%A9.csv\r\nContent-Transfer-Encoding: base64\r\n\r\nYSxiLGMKMSwyLDMK\r\n--b-2231--\r\n",
-	"msg-date-edge-cases-ut":          "From: Alice Example <alice@example.test>\r\nTo: Bob Example <bob@example.test>\r\nSubject: UT Timezone Date\r\nDate: Tue, 15 Dec 2026 12:00:00 UT\r\nMessage-ID: <date-ut@example.test>\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\nHello.\r\n",
-	"msg-date-edge-cases-comment":     "From: Alice Example <alice@example.test>\r\nTo: Bob Example <bob@example.test>\r\nSubject: Commented Date\r\nDate: Tue, 15 Dec 2026 12:00:00 +0000 (UTC)\r\nMessage-ID: <date-comment@example.test>\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\nHello.\r\n",
-	"msg-priority-values":             "From: Alice Example <alice@example.test>\r\nTo: Bob Example <bob@example.test>\r\nSubject: Low Priority\r\nDate: Tue, 15 Dec 2026 12:30:00 +0000\r\nX-Priority: 4\r\nMessage-ID: <prio-4@example.test>\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\nLow priority note.\r\n",
+	"msg-plain-utf8":                  "From: Outbox <outbox@example.org>\r\nTo: Inbox <inbox@example.org>\r\nSubject: Simple UTF-8 Greeting\r\nDate: Tue, 15 Dec 2026 09:00:00 +0000\r\nMessage-ID: <plain-1@example.org>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: 8bit\r\n\r\nHello Inbox, café au lait!\r\n",
+	"msg-qp-iso8859-1":                "From: Outbox <outbox@example.org>\r\nTo: Inbox <inbox@example.org>\r\nSubject: =?ISO-8859-1?Q?Caf=E9_Menu?=\r\nDate: Tue, 15 Dec 2026 09:15:00 +0000\r\nMessage-ID: <qp-1@example.org>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=ISO-8859-1\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\nCr=E8me br=FBl=E9e at the caf=E9.\r\n",
+	"msg-base64-utf8":                 "From: Outbox <outbox@example.org>\r\nTo: Inbox <inbox@example.org>\r\nSubject: =?UTF-8?B?VGVzdCBTdWJqZWN0IOKclA==?=\r\nDate: Tue, 15 Dec 2026 09:30:00 +0000\r\nMessage-ID: <b64-1@example.org>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\nSGVsbG8gd29ybGQg8J+Tpw==\r\n",
+	"msg-multipart-alternative":       "From: Outbox <outbox@example.org>\r\nTo: Inbox <inbox@example.org>, Archive <archive@example.org>\r\nCc: Audit Desk <audit@example.org>\r\nReply-To: Support Team <support@example.org>\r\nSubject: Monthly Digest\r\nDate: Tue, 15 Dec 2026 10:00:00 +0000\r\nMessage-ID: <alt-1@example.org>\r\nIn-Reply-To: <root-0@example.org>\r\nReferences: <root-0@example.org> <mid-1@example.org>\r\nX-Priority: 1\r\nMIME-Version: 1.0\r\nContent-Type: multipart/alternative; boundary=\"b-alt\"\r\n\r\n--b-alt\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\nPlain digest body.\r\n--b-alt\r\nContent-Type: text/html; charset=UTF-8\r\n\r\n<h1>Monthly Digest</h1><p>HTML digest body.</p>\r\n--b-alt--\r\n",
+	"msg-multipart-mixed-attachments": "From: Test Account <test@example.org>\r\nTo: Inbox <inbox@example.org>\r\nSubject: Invoice and Logo\r\nDate: Tue, 15 Dec 2026 10:30:00 +0000\r\nMessage-ID: <mixed-1@example.org>\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=\"b-mix\"\r\n\r\n--b-mix\r\nContent-Type: multipart/alternative; boundary=\"b-inner\"\r\n\r\n--b-inner\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\nSee attached invoice.\r\n--b-inner\r\nContent-Type: text/html; charset=UTF-8\r\n\r\n<p>See attached invoice: <img src=\"cid:logo-1@example.org\"></p>\r\n--b-inner--\r\n--b-mix\r\nContent-Type: text/plain; name=\"notes.txt\"\r\nContent-Disposition: attachment; filename=\"notes.txt\"\r\nContent-Transfer-Encoding: base64\r\n\r\nSW52b2ljZSBub3RlcyBsaW5lIDEK\r\n--b-mix\r\nContent-Type: image/png; name=\"dot.png\"\r\nContent-Disposition: inline; filename=\"dot.png\"\r\nContent-ID: <logo-1@example.org>\r\nContent-Transfer-Encoding: base64\r\n\r\niVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=\r\n--b-mix--\r\n",
+	"msg-inline-text-not-attachment":  "From: Outbox <outbox@example.org>\r\nTo: Inbox <inbox@example.org>\r\nSubject: Inline Plain Part\r\nDate: Tue, 15 Dec 2026 11:00:00 +0000\r\nMessage-ID: <inline-1@example.org>\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=\"b-inl\"\r\n\r\n--b-inl\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Disposition: inline\r\n\r\nInline body text without filename or CID.\r\n--b-inl--\r\n",
+	"msg-rfc2231-filename":            "From: Outbox <outbox@example.org>\r\nTo: Inbox <inbox@example.org>\r\nSubject: RFC 2231 Filename\r\nDate: Tue, 15 Dec 2026 11:15:00 +0000\r\nMessage-ID: <rfc2231-1@example.org>\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=\"b-2231\"\r\n\r\n--b-2231\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\nBody text.\r\n--b-2231\r\nContent-Type: application/octet-stream\r\nContent-Disposition: attachment; filename*0*=UTF-8''quarterly_; filename*1*=caf%C3%A9.csv\r\nContent-Transfer-Encoding: base64\r\n\r\nYSxiLGMKMSwyLDMK\r\n--b-2231--\r\n",
+	"msg-date-edge-cases-ut":          "From: Outbox <outbox@example.org>\r\nTo: Inbox <inbox@example.org>\r\nSubject: UT Timezone Date\r\nDate: Tue, 15 Dec 2026 12:00:00 UT\r\nMessage-ID: <date-ut@example.org>\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\nHello.\r\n",
+	"msg-date-edge-cases-comment":     "From: Outbox <outbox@example.org>\r\nTo: Inbox <inbox@example.org>\r\nSubject: Commented Date\r\nDate: Tue, 15 Dec 2026 12:00:00 +0000 (UTC)\r\nMessage-ID: <date-comment@example.org>\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\nHello.\r\n",
+	"msg-priority-values":             "From: Outbox <outbox@example.org>\r\nTo: Inbox <inbox@example.org>\r\nSubject: Low Priority\r\nDate: Tue, 15 Dec 2026 12:30:00 +0000\r\nX-Priority: 4\r\nMessage-ID: <prio-4@example.org>\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\nLow priority note.\r\n",
 }
 
 func assertAddressesEqual(t *testing.T, caseID, field string, got []imap.Address, want []fixtureAddress) {
@@ -894,41 +894,41 @@ func startConformanceIMAPServer(t *testing.T) *mockIMAPServer {
 	t.Helper()
 	srv := startMockIMAPServer(t, true)
 	srv.mu.Lock()
-	srv.validUser = "bob@example.test"
+	srv.validUser = "inbox@example.org"
 	srv.validPass = "secret-pass"
 	srv.validToken = "oauth-bearer-token"
 	srv.serverIDLine = `* ID ("name" "mock-imapd" "version" "1.0.0")`
-	srv.quotaLine = `* QUOTA "#user/bob@example.test" (STORAGE 128 10240)`
-	srv.quotaRootLn = `* QUOTAROOT "INBOX" "#user/bob@example.test"`
+	srv.quotaLine = `* QUOTA "#user/inbox@example.org" (STORAGE 128 10240)`
+	srv.quotaRootLn = `* QUOTAROOT "INBOX" "#user/inbox@example.org"`
 
-	msg1Header := "From: Alice Example <alice@example.test>\r\n" +
-		"To: Bob Example <bob@example.test>\r\n" +
+	msg1Header := "From: Outbox <outbox@example.org>\r\n" +
+		"To: Inbox <inbox@example.org>\r\n" +
 		"Subject: =?UTF-8?Q?Quarterly_Report_Caf=C3=A9?=\r\n" +
 		"Date: Tue, 15 Dec 2026 10:00:00 +0000\r\n" +
-		"Message-ID: <msg-1@example.test>\r\n" +
+		"Message-ID: <msg-1@example.org>\r\n" +
 		"MIME-Version: 1.0\r\n" +
 		"Content-Type: multipart/alternative; boundary=\"alt-boundary-1\"\r\n"
 	msg1Body := "--alt-boundary-1\r\n" +
 		"Content-Type: text/plain; charset=UTF-8\r\n" +
 		"Content-Transfer-Encoding: 7bit\r\n\r\n" +
-		"Hello Bob, here is the quarterly report.\r\n" +
+		"Hello Inbox, here is the quarterly report.\r\n" +
 		"--alt-boundary-1\r\n" +
 		"Content-Type: text/html; charset=UTF-8\r\n" +
 		"Content-Transfer-Encoding: 7bit\r\n\r\n" +
-		"<p>Hello Bob, here is the <strong>quarterly report</strong>.</p>\r\n" +
+		"<p>Hello Inbox, here is the <strong>quarterly report</strong>.</p>\r\n" +
 		"--alt-boundary-1--\r\n"
 
-	msg2Header := "From: Carol Example <carol@example.test>\r\n" +
-		"To: Bob Example <bob@example.test>\r\n" +
+	msg2Header := "From: Archive <archive@example.org>\r\n" +
+		"To: Inbox <inbox@example.org>\r\n" +
 		"Subject: Re: Quarterly Report\r\n" +
 		"Date: Tue, 15 Dec 2026 11:30:00 +0000\r\n" +
-		"Message-ID: <msg-2@example.test>\r\n" +
-		"In-Reply-To: <msg-1@example.test>\r\n" +
-		"References: <msg-1@example.test>\r\n" +
+		"Message-ID: <msg-2@example.org>\r\n" +
+		"In-Reply-To: <msg-1@example.org>\r\n" +
+		"References: <msg-1@example.org>\r\n" +
 		"X-Priority: 2\r\n" +
 		"MIME-Version: 1.0\r\n" +
 		"Content-Type: text/plain; charset=UTF-8\r\n"
-	msg2Body := "Thanks Alice, looks good to me.\r\n"
+	msg2Body := "Thanks Outbox, looks good to me.\r\n"
 
 	srv.folders = map[string]*mockFolder{
 		"INBOX": {
@@ -1033,7 +1033,7 @@ func TestConformanceIMAPSessions(t *testing.T) {
 
 			switch tc.ID {
 			case "session-login-and-capabilities":
-				c, err := connectClient("bob@example.test", "secret-pass", imap.AuthLogin)
+				c, err := connectClient("inbox@example.org", "secret-pass", imap.AuthLogin)
 				if err != nil {
 					t.Fatalf("[%s] Connect: %v", tc.ID, err)
 				}
@@ -1057,13 +1057,13 @@ func TestConformanceIMAPSessions(t *testing.T) {
 				}
 
 			case "session-login-invalid-credentials":
-				_, err := connectClient("bob@example.test", "wrong-pass", imap.AuthLogin)
+				_, err := connectClient("inbox@example.org", "wrong-pass", imap.AuthLogin)
 				if !errors.Is(err, imap.ErrAuthFailed) {
 					t.Errorf("[%s] err = %v, want ErrAuthFailed", tc.ID, err)
 				}
 
 			case "session-xoauth2-success":
-				c, err := connectClient("bob@example.test", "oauth-bearer-token", imap.AuthOAuth)
+				c, err := connectClient("inbox@example.org", "oauth-bearer-token", imap.AuthOAuth)
 				if err != nil {
 					t.Fatalf("[%s] XOAUTH2 Connect: %v", tc.ID, err)
 				}
@@ -1073,13 +1073,13 @@ func TestConformanceIMAPSessions(t *testing.T) {
 				}
 
 			case "session-xoauth2-failure":
-				_, err := connectClient("bob@example.test", "bad-token", imap.AuthOAuth)
+				_, err := connectClient("inbox@example.org", "bad-token", imap.AuthOAuth)
 				if !errors.Is(err, imap.ErrAuthFailed) {
 					t.Errorf("[%s] err = %v, want ErrAuthFailed", tc.ID, err)
 				}
 
 			case "session-id-and-quota":
-				c, err := connectClient("bob@example.test", "secret-pass", imap.AuthLogin)
+				c, err := connectClient("inbox@example.org", "secret-pass", imap.AuthLogin)
 				if err != nil {
 					t.Fatalf("[%s] Connect: %v", tc.ID, err)
 				}
@@ -1095,19 +1095,19 @@ func TestConformanceIMAPSessions(t *testing.T) {
 				if err != nil {
 					t.Fatalf("[%s] GetQuota: %v", tc.ID, err)
 				}
-				if q.Root != "#user/bob@example.test" || len(q.Resources) == 0 || q.Resources[0].Name != "STORAGE" || q.Resources[0].Usage != 128 || q.Resources[0].Limit != 10240 {
+				if q.Root != "#user/inbox@example.org" || len(q.Resources) == 0 || q.Resources[0].Name != "STORAGE" || q.Resources[0].Usage != 128 || q.Resources[0].Limit != 10240 {
 					t.Errorf("[%s] quota = %+v", tc.ID, q)
 				}
 				qr, err := c.GetQuotaRoot(ctx, "INBOX")
 				if err != nil {
 					t.Fatalf("[%s] GetQuotaRoot: %v", tc.ID, err)
 				}
-				if qr.Root != "#user/bob@example.test" || len(qr.Resources) == 0 || qr.Resources[0].Name != "STORAGE" || qr.Resources[0].Usage != 128 || qr.Resources[0].Limit != 10240 {
+				if qr.Root != "#user/inbox@example.org" || len(qr.Resources) == 0 || qr.Resources[0].Name != "STORAGE" || qr.Resources[0].Usage != 128 || qr.Resources[0].Limit != 10240 {
 					t.Errorf("[%s] quota_root = %+v", tc.ID, qr)
 				}
 
 			case "session-folders-hierarchical-and-flat":
-				c, err := connectClient("bob@example.test", "secret-pass", imap.AuthLogin)
+				c, err := connectClient("inbox@example.org", "secret-pass", imap.AuthLogin)
 				if err != nil {
 					t.Fatalf("[%s] Connect: %v", tc.ID, err)
 				}
@@ -1140,7 +1140,7 @@ func TestConformanceIMAPSessions(t *testing.T) {
 				}
 
 			case "session-folders-with-status":
-				c, err := connectClient("bob@example.test", "secret-pass", imap.AuthLogin)
+				c, err := connectClient("inbox@example.org", "secret-pass", imap.AuthLogin)
 				if err != nil {
 					t.Fatalf("[%s] Connect: %v", tc.ID, err)
 				}
@@ -1162,7 +1162,7 @@ func TestConformanceIMAPSessions(t *testing.T) {
 				}
 
 			case "session-folder-crud-and-subscribe":
-				c, err := connectClient("bob@example.test", "secret-pass", imap.AuthLogin)
+				c, err := connectClient("inbox@example.org", "secret-pass", imap.AuthLogin)
 				if err != nil {
 					t.Fatalf("[%s] Connect: %v", tc.ID, err)
 				}
@@ -1194,7 +1194,7 @@ func TestConformanceIMAPSessions(t *testing.T) {
 				}
 
 			case "session-select-examine-status":
-				c, err := connectClient("bob@example.test", "secret-pass", imap.AuthLogin)
+				c, err := connectClient("inbox@example.org", "secret-pass", imap.AuthLogin)
 				if err != nil {
 					t.Fatalf("[%s] Connect: %v", tc.ID, err)
 				}
@@ -1231,7 +1231,7 @@ func TestConformanceIMAPSessions(t *testing.T) {
 				}
 
 			case "session-search-and-fetch-messages":
-				c, err := connectClient("bob@example.test", "secret-pass", imap.AuthLogin)
+				c, err := connectClient("inbox@example.org", "secret-pass", imap.AuthLogin)
 				if err != nil {
 					t.Fatalf("[%s] Connect: %v", tc.ID, err)
 				}
@@ -1254,7 +1254,7 @@ func TestConformanceIMAPSessions(t *testing.T) {
 				if unseenCount != tc.UnseenCountAfterFetch {
 					t.Errorf("[%s] unseen_count_after_fetch = %d, want %d", tc.ID, unseenCount, tc.UnseenCountAfterFetch)
 				}
-				aliceUIDs, err := inbox.Query().From("alice@example.test").Search(ctx)
+				aliceUIDs, err := inbox.Query().From("outbox@example.org").Search(ctx)
 				if err != nil {
 					t.Fatalf("[%s] From Search: %v", tc.ID, err)
 				}
@@ -1284,7 +1284,7 @@ func TestConformanceIMAPSessions(t *testing.T) {
 				}
 
 			case "session-fetch-order-and-pagination":
-				c, err := connectClient("bob@example.test", "secret-pass", imap.AuthLogin)
+				c, err := connectClient("inbox@example.org", "secret-pass", imap.AuthLogin)
 				if err != nil {
 					t.Fatalf("[%s] Connect: %v", tc.ID, err)
 				}
@@ -1317,7 +1317,7 @@ func TestConformanceIMAPSessions(t *testing.T) {
 				}
 
 			case "session-overview":
-				c, err := connectClient("bob@example.test", "secret-pass", imap.AuthLogin)
+				c, err := connectClient("inbox@example.org", "secret-pass", imap.AuthLogin)
 				if err != nil {
 					t.Fatalf("[%s] Connect: %v", tc.ID, err)
 				}
@@ -1339,7 +1339,7 @@ func TestConformanceIMAPSessions(t *testing.T) {
 				}
 
 			case "session-flags-set-unset":
-				c, err := connectClient("bob@example.test", "secret-pass", imap.AuthLogin)
+				c, err := connectClient("inbox@example.org", "secret-pass", imap.AuthLogin)
 				if err != nil {
 					t.Fatalf("[%s] Connect: %v", tc.ID, err)
 				}
@@ -1363,13 +1363,13 @@ func TestConformanceIMAPSessions(t *testing.T) {
 				}
 
 			case "session-append-copy-move":
-				c, err := connectClient("bob@example.test", "secret-pass", imap.AuthLogin)
+				c, err := connectClient("inbox@example.org", "secret-pass", imap.AuthLogin)
 				if err != nil {
 					t.Fatalf("[%s] Connect: %v", tc.ID, err)
 				}
 				defer func() { _ = c.Disconnect(ctx) }()
 				inbox, _ := c.GetFolderByPath(ctx, "INBOX")
-				rawMsg := []byte("From: Test <test@example.test>\r\nSubject: Appended\r\nDate: Tue, 15 Dec 2026 12:00:00 +0000\r\n\r\nBody\r\n")
+				rawMsg := []byte("From: Test <test@example.org>\r\nSubject: Appended\r\nDate: Tue, 15 Dec 2026 12:00:00 +0000\r\n\r\nBody\r\n")
 				if err := inbox.AppendMessage(ctx, rawMsg, []string{`\Seen`}, nil); err != nil {
 					t.Fatalf("[%s] AppendMessage: %v", tc.ID, err)
 				}
@@ -1400,7 +1400,7 @@ func TestConformanceIMAPSessions(t *testing.T) {
 				}
 
 			case "session-delete-restore-expunge":
-				c, err := connectClient("bob@example.test", "secret-pass", imap.AuthLogin)
+				c, err := connectClient("inbox@example.org", "secret-pass", imap.AuthLogin)
 				if err != nil {
 					t.Fatalf("[%s] Connect: %v", tc.ID, err)
 				}
@@ -1431,7 +1431,7 @@ func TestConformanceIMAPSessions(t *testing.T) {
 				}
 
 			case "session-idle-new-message":
-				c, err := connectClient("bob@example.test", "secret-pass", imap.AuthLogin)
+				c, err := connectClient("inbox@example.org", "secret-pass", imap.AuthLogin)
 				if err != nil {
 					t.Fatalf("[%s] Connect: %v", tc.ID, err)
 				}
@@ -1447,11 +1447,11 @@ func TestConformanceIMAPSessions(t *testing.T) {
 					f.messages = append(f.messages, &mockMessage{
 						uid:   103,
 						flags: []string{`\Recent`},
-						header: "From: Idle Sender <idle@example.test>\r\n" +
-							"To: Bob Example <bob@example.test>\r\n" +
+						header: "From: Idle Sender <idle@example.org>\r\n" +
+							"To: Inbox <inbox@example.org>\r\n" +
 							"Subject: New Idle Arrival\r\n" +
 							"Date: Tue, 15 Dec 2026 12:00:00 +0000\r\n" +
-							"Message-ID: <msg-3@example.test>\r\n" +
+							"Message-ID: <msg-3@example.org>\r\n" +
 							"MIME-Version: 1.0\r\n" +
 							"Content-Type: text/plain; charset=UTF-8\r\n",
 						body: "Arrived during IMAP IDLE.\r\n",
@@ -1475,7 +1475,7 @@ func TestConformanceIMAPSessions(t *testing.T) {
 				}
 
 			case "session-message-thread":
-				c, err := connectClient("bob@example.test", "secret-pass", imap.AuthLogin)
+				c, err := connectClient("inbox@example.org", "secret-pass", imap.AuthLogin)
 				if err != nil {
 					t.Fatalf("[%s] Connect: %v", tc.ID, err)
 				}
@@ -1520,7 +1520,7 @@ func TestMessagePeekUsesBodyPeek(t *testing.T) {
 	acct.Host = host
 	acct.Port = port
 	acct.Encryption = imap.EncryptionSSL
-	acct.Username = "bob@example.test"
+	acct.Username = "inbox@example.org"
 	acct.Password = "secret-pass"
 	acct.TLSConfig = &tls.Config{RootCAs: srv.rootCAs, ServerName: "127.0.0.1"}
 	cfg.Accounts["default"] = acct
@@ -1547,7 +1547,7 @@ func TestMessagePeekUsesBodyPeek(t *testing.T) {
 	if err := msg.Peek(ctx); err != nil {
 		t.Fatalf("Peek: %v", err)
 	}
-	if !strings.Contains(msg.TextBody(), "Thanks Alice") {
+	if !strings.Contains(msg.TextBody(), "Thanks Outbox") {
 		t.Errorf("Peek body = %q", msg.TextBody())
 	}
 	// Verify unseen count is still 1 (msg 102 remained unread).

@@ -175,3 +175,6 @@ func parseEnvBool(raw string) (bool, error) {
 		return false, errors.New("must be a boolean ('true'/'false'/'1'/'0'/'yes'/'no'/'on'/'off')")
 	}
 }
+
+// Format shows account names without expanding the account settings.
+func (c Config) Format(f fmt.State, _ rune) { fmt.Fprint(f, c.String()) }

@@ -193,7 +193,7 @@ func TestSecurityCommandInjectionImpossible(t *testing.T) {
 		t.Errorf("expected ErrInvalidSearchCriteria for keyword injection, got %v", err)
 	}
 	// NUL byte in search string must be rejected.
-	if _, err := inbox.Query().From("bob\x00@example.test").RawQuery(); !errors.Is(err, imap.ErrCommandInjection) {
+	if _, err := inbox.Query().From("inbox\x00@example.org").RawQuery(); !errors.Is(err, imap.ErrCommandInjection) {
 		t.Errorf("expected ErrCommandInjection for NUL byte, got %v", err)
 	}
 	// Flag injection must be rejected.
@@ -301,7 +301,7 @@ func TestSecurityLineAndLiteralAndNestingCaps(t *testing.T) {
 
 func TestSecurityAttachmentPathTraversalAndSymlinkBlocked(t *testing.T) {
 	t.Parallel()
-	raw := "From: Carol <carol@example.test>\r\n" +
+	raw := "From: Archive <archive@example.org>\r\n" +
 		"Subject: Traversal Test\r\n" +
 		"MIME-Version: 1.0\r\n" +
 		"Content-Type: multipart/mixed; boundary=\"b\"\r\n\r\n" +

@@ -2,7 +2,7 @@
 
 RFC 3501 IMAP4rev1 client with folders, search query builder, MIME attachments, IDLE, and Laravel integration.
 
-This package follows the bowerbird-si [package standards](https://github.com/bowerbird-si/package-kit/blob/d0ef57665aaa6710bb33fd1175704664abc5c02c/STANDARDS.md)
+This package follows the bowerbird-si [package standards](https://github.com/bowerbird-si/package-kit/blob/01971d3af8faa5b8640f001c40e07d41840d1799/STANDARDS.md)
 at the kit commit pinned in `kit.toml`. The skills in `.agents/skills/` teach the workflows; read the
 matching one before you start:
 

@@ -1,6 +1,6 @@
 tagline = "Go port of webklex/laravel-imap: RFC 3501 IMAP4rev1 client with MIME attachments and IDLE."
-lead = "Connects over implicit TLS or STARTTLS, authenticates with LOGIN or XOAUTH2, lists folders with modified UTF-7, builds injection-safe search queries, parses MIME bodies and attachments via laravel-go-mail-mime, and watches mailboxes with bounded IDLE. Ships a framework-free core plus a Laravel for Go v0.3.0 adapter."
-install = "go get github.com/bowerbird-si/laravel-go-imap"
+lead = "Connects over implicit TLS or STARTTLS, authenticates with LOGIN or XOAUTH2, lists folders with modified UTF-7, builds injection-safe search queries, parses MIME bodies and attachments via laravel-go-mail-mime, and watches mailboxes with bounded IDLE. Ships a framework-free core plus a Laravel for Go v0.7.0 adapter."
+install = "go get github.com/bowerbird-si/laravel-go-imap@v0.1.0"
 
 [[feature]]
 title = "RFC 3501 IMAP4rev1 over TLS and STARTTLS"
@@ -23,7 +23,7 @@ title = "Bounded RFC 2177 IDLE"
 text = "Watches folders on a cloned connection with context cancellation, 29-minute timeout cap, clean DONE shutdown, and capability checks."
 
 [[feature]]
-title = "Laravel for Go v0.3.0 adapter"
+title = "Laravel for Go v0.7.0 adapter"
 text = "Registers ClientManager via laravelimap.New(), maps IMAP_* env vars, dispatches all 10 Laravel events, stores attachments on storage disks, and ships imap:idle."
 
 [[example]]
@@ -37,7 +37,7 @@ if err != nil {
 }
 query, err := imap.NewQuery(nil, "INBOX").
 	Unseen().
-	From("example.test").
+	From("example.org").
 	Since(time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)).
 	RawQuery()
 fmt.Println(msg.Subject(), query)

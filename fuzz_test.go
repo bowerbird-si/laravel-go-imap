@@ -54,8 +54,8 @@ func FuzzDecodeUTF7IMAP(f *testing.F) {
 }
 
 func FuzzParseMessage(f *testing.F) {
-	f.Add([]byte("From: a@example.test\r\nSubject: Hi\r\n\r\nBody"))
-	f.Add([]byte("From: =?UTF-8?B?QWxpY2U=?= <a@example.test>\r\nDate: Mi., 23 Apr. 2025 09:48:37 +0200 (MESZ)\r\n\r\nHello"))
+	f.Add([]byte("From: a@example.org\r\nSubject: Hi\r\n\r\nBody"))
+	f.Add([]byte("From: =?UTF-8?B?QWxpY2U=?= <a@example.org>\r\nDate: Mi., 23 Apr. 2025 09:48:37 +0200 (MESZ)\r\n\r\nHello"))
 	f.Add([]byte("Content-Type: multipart/mixed; boundary=x\r\n\r\n--x\r\nContent-Disposition: attachment; filename=../../a\r\n\r\nhi\r\n--x--"))
 
 	lim := imap.DefaultLimits()
